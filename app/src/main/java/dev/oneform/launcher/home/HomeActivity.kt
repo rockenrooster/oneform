@@ -151,6 +151,9 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Phones keep home in their natural orientation, as Launcher3 does by default (phase 12: a 5 x 6 grid squeezed
+        // into landscape left tiny unlabelled icons); tablets (600 dp and wider) rotate.
+        if (resources.configuration.smallestScreenWidthDp < 600) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_NOSENSOR
         Compat.edgeToEdge(window)
         dragLayer = DragLayer(this)
         setContentView(dragLayer)
@@ -203,7 +206,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             override fun openHiddenApps() { views?.let { openHiddenApps(it) } }
             override fun setQuiet(user: android.os.UserHandle, quiet: Boolean) { graph.model.setQuietMode(user, quiet) }
             override fun privateSettings(): (() -> Unit)? {
-                // R7: Android 15 gives third-party home apps no intent (null) on some builds: then no button at all.
+                // R7: the intent exists from API 36 (and may still be null): otherwise no button at all.
                 if (privateSettingsAvailable == null) {
                     privateSettingsAvailable = runCatching { graph.appsRepository.privateSpaceSettings() != null }.getOrDefault(false)
                 }
@@ -1681,6 +1684,8 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         }
     }
 
+    /** API 29 to 32 only: API 33+ uses OnBackInvokedCallback (enableOnBackInvokedCallback), so lint's warning is moot. */
+    @android.annotation.SuppressLint("GestureBackNavigation")
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         // Below API 33 only (enableOnBackInvokedCallback). At rest, Back does nothing on the home screen.
@@ -1767,6 +1772,9 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 put("barH", v.bar.barHeight); put("insetTop", m.insets.top)
             })
         }
+        // PLAN 12 T4: the stored layout is consistent (no overlaps on a page or in the dock, every item's folder exists,
+        // folder ranks dense, everything inside the grid).
+        out.put("layoutProblems", JSONArray(layoutProblems(graph.model.debugItems(), v.settings)))
         if (withItems) {
             val arr = JSONArray()
             for (item in graph.model.debugItems()) {
@@ -1785,6 +1793,39 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             }
             out.put("items", arr)
         }
+    }
+
+    private fun layoutProblems(items: List<ItemInfo>, s: Settings): List<String> {
+        val out = ArrayList<String>()
+        val folders = items.filterIsInstance<FolderItem>().map { it.id.toInt() }.toSet()
+        for (it in items) if (it.inFolder && it.container !in folders) out += "item ${it.id} in missing folder ${it.container}"
+        for ((fid, kids) in items.filter { it.inFolder }.groupBy { it.container }) {
+            val ranks = kids.map { it.rank }.sorted()
+            if (ranks != ranks.indices.toList()) out += "folder $fid ranks $ranks"
+        }
+        val cols = s.cols * 2
+        val rows = s.rows * 2
+        for ((page, list) in items.filter { it.container == ItemInfo.CONTAINER_WORKSPACE }.groupBy { it.page }) {
+            for (a in list) if (a.x < 0 || a.y < 0 || a.x + a.w > cols || a.y + a.h > rows) out += "item ${a.id} outside the grid on page $page"
+            for (i in list.indices) for (j in i + 1 until list.size) {
+                val a = list[i]; val b = list[j]
+                if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) out += "items ${a.id} and ${b.id} overlap on page $page"
+            }
+        }
+        val dock = items.filter { it.container == ItemInfo.CONTAINER_DOCK }
+        if (dock.map { it.x }.toSet().size != dock.size) out += "dock positions repeat"
+        return out
+    }
+
+    /**
+     * Memory pressure (PLAN 12 T3): when the system lists home among background processes, the icon cache keeps only
+     * what views on screen hold (they keep their own bitmaps, so the next return home is still complete). Not at
+     * UI_HIDDEN, which fires on every app launch and would make every drawer open decode again.
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION")
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) graph.iconLoader.trim()
     }
 
     fun debugCommand(cmd: String, intent: Intent): Boolean {
@@ -1895,6 +1936,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                     .build())
             }
             "fail_statusbar" -> dev.oneform.launcher.gestures.SystemActions.debugFail = intent.getBooleanExtra("on", true)
+            "trim" -> onTrimMemory(intent.getIntExtra("level", android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND))
             "perform" -> perform(v, intent.getStringExtra("action") ?: return false)
             "popup" -> {
                 val pkg = intent.getStringExtra("pkg") ?: return false

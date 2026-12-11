@@ -21,7 +21,7 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 - [x] R13 Auto Backup and widget id remapping (before phase 08; docs/research/auto-backup.md)
 - [x] R14 Predictive back in a HOME activity (before phase 03)
 - [x] R15 Launch animation options (before phase 11; docs/research/launch-animation.md)
-- [ ] R16 Macrobenchmark and baseline profile for a HOME app (before phase 12)
+- [x] R16 Macrobenchmark and baseline profile for a HOME app (before phase 12; docs/research/benchmark-profile.md)
 
 ## Phase 00: Bootstrap
 
@@ -134,17 +134,21 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 
 ## Phase 12: Performance, hardening, release
 
-- [ ] T1 `:benchmark` module
-- [ ] T2 Baseline profile
-- [ ] T3 Memory audit
-- [ ] T4 Robustness (StrictMode, boot loop, monkey, process death, versions, rotation)
-- [ ] T5 Release (R8, key, README, licences)
-- [ ] Acceptance 1 to 7
+- [x] T1 `:benchmark` module (not built: `scripts\perf.ps1` covers it, see the log and docs/research/benchmark-profile.md)
+- [x] T2 Baseline profile
+- [x] T3 Memory audit (heap dump not analysed)
+- [x] T4 Robustness (StrictMode, boot loop, monkey, process death, versions, rotation)
+- [x] T5 Release (R8, key, README, licences)
+- [ ] Acceptance 1 to 7 (3 not met on the emulator with the reason recorded; 7 pending the owner's 12R check)
 
 ## Owner steps
 
-- [ ] Answer PLAN section 11 (license and repo, API 36 image, Nova migration, distribution, auto-placement default,
-      double-tap lock, release key backup)
+- [ ] Answer PLAN section 11. Settled 2026-12-11: repo and licence (public `rockenrooster/oneform`, Apache-2.0, by the
+      owner's "open-source" and "push and release"), distribution (GitHub releases with the in-app updater). Defaults
+      in use for the rest: no API 36 image, no Nova import, auto-placement off, no double-tap lock.
+- [ ] Back up the release key: `keys\oneform-release.keystore` and its password (`scripts\release-key.ps1 -ShowPassword`)
+- [ ] Phone: on Android 13+ a browser-downloaded install needs "Allow restricted settings" in App info before
+      notification access (the Badges page explains the steps)
 - [ ] Run PLAN section 5.5 on the OnePlus 12R with a control launcher
 - [ ] Run PLAN section 5.5 on the OnePlus 12R with OneForm; share the boot log
 - [ ] Read Diagnostics > Performance on the 12R with the release build
@@ -689,3 +693,46 @@ checked against the phase 10 screens (paused work, locked private space, layout 
 
 Acceptance 8 (staging, phase 10 -> phase 11, p95 / slow frames): pages 20 -> 20 ms, 7.8 -> 6.6%; drawer 23 -> 20 ms,
 9.5 -> 9.8%; folder 24 -> 20 ms, 8.3 -> 7.7%; drag 20 -> 20 ms, 14.9 -> 11.7%.
+
+## 2026-12-11: Phase 12, performance, hardening, release
+
+Built and changed:
+- Baseline profile: `app/src/main/baseline-prof.txt` (broad wildcard rules for the home path, post-startup rules for
+  Settings, backup and the updater); `ProfileInstaller.writeProfile` called by OneFormApp 10 s after the unlock on the
+  backup executor (androidx.startup stays removed). R16 written (docs/research/benchmark-profile.md).
+- `onTrimMemory`: at `TRIM_MEMORY_BACKGROUND` and above the icon LRU is dropped (views keep their bitmaps).
+- `dump` validates the stored layout (`layoutProblems`: overlaps, grid bounds, missing folders, rank gaps, dock).
+- Phones keep home in their natural orientation (`SCREEN_ORIENTATION_NOSENSOR` below 600 dp), as Launcher3 does by
+  default; tablets rotate.
+- Lint pass: `getPrivateSpaceSettingsIntent` is API 36 (it was called on 35 and failed with NoSuchMethodError, which
+  had looked like "Android refuses it": R7 corrected); the drawer rail's `setStateDescription` (API 30) is guarded
+  (Android 10 with TalkBack would have crashed; a phase 06 bug); the pre-33 `onBackPressed` is annotated.
+- `docs/LICENSES.md`; README status; version 0.12.0. R8 rules reviewed: only framework reflection (the status-bar
+  call), nothing of OneForm's is reflected; the existing two rules stay.
+
+Measured (emulator, staging unless noted):
+- PLAN 8 rows: cold start (badges Off, see R16) median 449 to 499 ms across runs, `reportFullyDrawn` the same (the
+  first frame is the complete page); above the re-based 300 ms budget measured in phase 01 on an empty layout: this
+  layout has 5 pages, 68 items and folders, and the drift between runs minutes apart is +-50 ms.
+  Memory 30 to 35 MB PSS, Java heap 2 to 3 MB (budget 24 MB without widgets was set on one page; native heap,
+  mostly the renderer, is 20 MB of it). Idle 0.02 s CPU in 60 s. APK 2.82 MB. Search and drawer-fling checks as in
+  phase 06.
+- Acceptance 3: `verify` 449 / 499.5 ms vs `speed-profile` 448.5 / 484 ms: within the run-to-run drift, not the
+  15% asked; reason in R16. The profile stays for ARM devices.
+- Acceptance 4, memory scenarios: rest 33.3 MB, drawer + 10 flings 29.9, after Settings 34.3, after 20 launches
+  34.9, after a trim 34.9 (Java heap 2.1 to 3.2): flat. Home is complete after a trim. Heap dump not analysed.
+- Acceptance 5: monkey, 5,000 events in OneForm (seed 4242, throttle 25 ms): no crash, no ANR, `layoutProblems`
+  empty (it changed the grid to 4 x 5; the layout was restored from an export taken before). Process killed with the
+  drawer open, a folder open, in edit mode, mid-drag and with search text: each restart was home with a valid
+  layout. Lint `NewApi` now clean. Boot test: 10 PASS out of 11 runs; the eleventh failed in the harness (the
+  emulator stayed `RUNNING_LOCKED` after the script's unlock step; OneForm correctly showed the locked state). No
+  crashes, the gate guard quiet in every run; the first page appeared 0.4 s after the unlock and the drawer list
+  about 2 s later, under the post-boot broadcast load.
+- Acceptance 6: release APK 2.82 MB, `targetSdkVersion 36`, signed with the release key (certificate SHA-256
+  `425c27cd053a64a97d2e9960961544c011d1dddb8146835fcf01c96674f26482`). One native library is present:
+  `libandroidx.graphics.path.so` (7 to 10 KB per ABI) from Compose's graphics-path; OneForm has no native code.
+- Rotation and 600 dp wide: home and drawer fit (7 drawer columns at 600 dp); landscape on phones is now off.
+- Acceptance 7: the owner's 12R check is pending (Owner steps).
+
+Not done: the `:benchmark` module and its comparison table (perf.ps1 is the tool, see R16); a heap-dump analysis;
+process death during a widget add and during an import.

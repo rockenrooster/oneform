@@ -1,0 +1,32 @@
+# OneForm's baseline profile (PLAN 12 T2). AGP merges these rules with the AndroidX libraries' own profiles into
+# assets/dexopt/baseline.prof; OneFormApp installs it with ProfileInstaller after the unlock (androidx.startup is
+# removed, PLAN 6), and Android compiles the listed code ahead of time during background dexopt.
+#
+# The app is small (one 2.7 MB dex), so the rules are broad on purpose: everything on the home screen's start path
+# and its interactions is hot and startup code. Settings and onboarding (Compose) are post-startup; Compose's own
+# library profile covers the framework side. Measured in docs/PROGRESS.md (phase 12).
+
+# Process start, unlock gate, wiring
+HSPLdev/oneform/launcher/*;->**(**)**
+# Home: activity, workspace, cells, icons, drawer, drag, folders, popup, widgets, gestures, tokens
+HSPLdev/oneform/launcher/home/**;->**(**)**
+HSPLdev/oneform/launcher/drawer/**;->**(**)**
+HSPLdev/oneform/launcher/drag/**;->**(**)**
+HSPLdev/oneform/launcher/popup/**;->**(**)**
+HSPLdev/oneform/launcher/widgets/**;->**(**)**
+HSPLdev/oneform/launcher/gestures/**;->**(**)**
+HSPLdev/oneform/launcher/ui/**;->**(**)**
+# Model, data, icons, the pure core (grid, search, badges, folders), badges listener
+HSPLdev/oneform/launcher/model/**;->**(**)**
+HSPLdev/oneform/launcher/data/**;->**(**)**
+HSPLdev/oneform/launcher/icons/**;->**(**)**
+HSPLdev/oneform/launcher/core/**;->**(**)**
+HSPLdev/oneform/launcher/notify/**;->**(**)**
+HSPLdev/oneform/launcher/boot/**;->**(**)**
+# Settings, onboarding, backup and the updater: opened later
+PLdev/oneform/launcher/settings/**;->**(**)**
+PLdev/oneform/launcher/backup/**;->**(**)**
+PLdev/oneform/launcher/update/**;->**(**)**
+# Libraries on the home path whose own profiles are thin
+HSPLandroidx/recyclerview/widget/**;->**(**)**
+HSPLandroidx/dynamicanimation/animation/**;->**(**)**

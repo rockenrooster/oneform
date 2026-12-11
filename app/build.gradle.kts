@@ -23,7 +23,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = if (buildNumber > 0) buildNumber else 1
-        versionName = "0.11.0"
+        versionName = "0.12.0"
         buildConfigField("int", "BUILD_NUMBER", "$buildNumber")
         buildConfigField("String", "COMMIT", "\"$buildCommit\"")
         manifestPlaceholders["directBootAware"] = directBootAware
@@ -94,6 +94,7 @@ dependencies {
     implementation(libs.recyclerview)
     implementation(libs.dynamicanimation)
     implementation(libs.coroutines.android)
+    implementation(libs.profileinstaller)   // the baseline profile, installed by OneFormApp after the unlock
 
     // Settings and onboarding only: none of this is loaded on the home screen's start path.
     implementation(platform(libs.compose.bom))

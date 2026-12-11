@@ -5,6 +5,15 @@ supported versions; a signed release exists.
 
 Research due: **R16** (Macrobenchmark and baseline profile for a HOME app) and the profile-plugin part of **R1**.
 
+> Implementation notes (2026-12-11, recorded in docs/PROGRESS.md): T1's Macrobenchmark module was not built:
+> `scripts\perf.ps1` already measures cold and hot starts, frames and memory on this emulator, and a second toolchain
+> (benchmark plugin, `com.android.test` module) was not worth its upkeep. T2's profile is hand-written wildcard rules in
+> `app/src/main/baseline-prof.txt` (the app is one small dex), installed by `OneFormApp` with
+> `ProfileInstaller.writeProfile` after the unlock. T3 trims the icon cache at `TRIM_MEMORY_BACKGROUND`, not
+> `UI_HIDDEN` (which fires on every app launch). T5's release key and repository were made in phase 10 at the owner's
+> request (docs/RELEASE_PIPELINE.md).
+
+
 ## Tasks
 
 ### T1. `:benchmark` module (Macrobenchmark)

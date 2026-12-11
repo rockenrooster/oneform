@@ -20,5 +20,16 @@ class OneFormApp : Application() {
         graph = AppGraph(this)
         graph.bootLog.event("process_start")
         graph.unlockGate   // registers for ACTION_USER_UNLOCKED when the process starts locked
+        // The baseline profile (PLAN 12 T2): androidx.startup is removed (PLAN 6), so ProfileInstaller is called here,
+        // well after the first frame and off the main thread. It writes once per app version.
+        graph.unlockGate.whenUnlocked {
+            android.os.Handler(mainLooper).postDelayed({
+                graph.backupExecutor.execute { runCatching { androidx.profileinstaller.ProfileInstaller.writeProfile(this) } }
+            }, PROFILE_DELAY_MS)
+        }
+    }
+
+    private companion object {
+        const val PROFILE_DELAY_MS = 10_000L
     }
 }

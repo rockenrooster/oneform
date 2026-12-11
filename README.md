@@ -2,7 +2,8 @@
 
 A fast, quiet Android home screen. Open source (Apache-2.0), no account, no ads, no tracking.
 
-**Status: test builds (0.11).** Everything below works; the performance and release hardening is in progress (see `docs/PROGRESS.md`). Every build is published as a GitHub release and installed copies update
+**Status: release candidate (0.12).** Everything below works and has been measured on the emulator; 1.0 follows the
+first weeks of daily use on a real phone (see `docs/PROGRESS.md`). Every build is published as a GitHub release and installed copies update
 themselves.
 
 ## Install
@@ -70,4 +71,4 @@ builds come from the GitHub workflow (`docs/RELEASE_PIPELINE.md`).
 
 ## Licence
 
-Apache License 2.0; see `LICENSE`.
+Apache License 2.0; see `LICENSE`. Third-party libraries: `docs/LICENSES.md`.

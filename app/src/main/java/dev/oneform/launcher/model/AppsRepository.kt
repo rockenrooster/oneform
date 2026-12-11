@@ -61,9 +61,9 @@ class AppsRepository(private val context: Context, private val handler: Handler)
     fun setQuietMode(user: UserHandle, quiet: Boolean): Boolean =
         runCatching { userManager.requestQuietModeEnabled(quiet, user) }.getOrDefault(false)
 
-    /** The private space's settings page, when Android lets the launcher open it (R7: may be refused). */
+    /** The private space's settings page: `getPrivateSpaceSettingsIntent` exists from API 36 (R7, lint NewApi). */
     fun privateSpaceSettings(): android.content.IntentSender? =
-        if (Build.VERSION.SDK_INT >= 35) runCatching { launcherApps.privateSpaceSettingsIntent }.getOrNull() else null
+        if (Build.VERSION.SDK_INT >= 36) runCatching { launcherApps.privateSpaceSettingsIntent }.getOrNull() else null
 
     /**
      * [onChanged] runs on the model thread with the package that changed (null: several, a profile, or unknown).

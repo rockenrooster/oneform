@@ -40,9 +40,10 @@ Android 15 enterprise page, and emulator checks on API 35 (the checks are the st
 - Emulator: `pm create-user --profileOf 0 --user-type android.os.usertype.profile.PRIVATE Private`; OneForm sees
   `PRIVATE:11` while it is the home app and only `MAIN` when the Pixel launcher holds the role (acceptance 6).
   Lock and unlock through `requestQuietModeEnabled` (no prompt without a screen lock).
-- `getPrivateSpaceSettingsIntent()` returns **null** for OneForm on the API 35 image (a reported gap for third-party
-  launchers, Issue Tracker 352276244; Niagara reports the same). OneForm asks once and shows no settings button
-  when it is null. The "hide private space" setting cannot be detected by third-party launchers (Android Authority).
+- `getPrivateSpaceSettingsIntent()` exists from **API 36** (lint `NewApi`, phase 12). On the API 35 image the call
+  failed with NoSuchMethodError, which `runCatching` had turned into "null": the phase 10 note that Android refuses
+  it was wrong (corrected 2026-12-11). On Android 15 third-party launchers had no way to open the private space
+  settings (Issue Tracker 352276244; Niagara reports the same); OneForm shows the settings button on API 36+ only. The "hide private space" setting cannot be detected by third-party launchers (Android Authority).
   https://issuetracker.google.com/issues/352276244
   https://www.androidauthority.com/niagara-launcher-android-15-3474572
 

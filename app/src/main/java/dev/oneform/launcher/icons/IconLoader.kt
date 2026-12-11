@@ -77,6 +77,9 @@ class IconLoader(context: Context, private val serials: UserSerials) {
 
     fun peek(key: ComponentKey): Bitmap? = cache.get(key)
 
+    /** Memory pressure: the LRU lets go; icons on screen stay with their views, the rest reload from `icons.db`. */
+    fun trim() = cache.evictAll()
+
     /** Caches [bitmap] as a hardware bitmap. The caller hands it over: a software [bitmap] is recycled. */
     fun put(key: ComponentKey, bitmap: Bitmap) {
         cache.put(key, toHardware(bitmap))

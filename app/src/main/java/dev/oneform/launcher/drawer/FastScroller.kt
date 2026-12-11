@@ -127,7 +127,9 @@ class FastScroller(context: Context) : View(context) {
         info.rangeInfo = AccessibilityNodeInfo.RangeInfo.obtain(
             AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, 0f, (letters.size - 1).coerceAtLeast(0).toFloat(), current.coerceAtLeast(0).toFloat(),
         )
-        info.stateDescription = letters.getOrNull(current)?.let { context.getString(R.string.section, it) }
+        val section = letters.getOrNull(current)?.let { context.getString(R.string.section, it) }
+        // stateDescription is API 30; Android 10 reads the section from the content description (phase 12 lint).
+        if (android.os.Build.VERSION.SDK_INT >= 30) info.stateDescription = section else info.contentDescription = section
         info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
         info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
     }
