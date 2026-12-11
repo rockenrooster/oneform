@@ -66,4 +66,16 @@
         <item quantity="other">%d widgets</item>
     </plurals>
     <string name="no_room_new_page">No room on this page. Added to a new page.</string>
+    <string name="search_web">Search the web for \u201C%1$s\u201D</string>
+    <string name="search_store">Search Play Store for \u201C%1$s\u201D</string>
+    <string name="no_match">No apps match \u201C%1$s\u201D</string>
+    <string name="clear_search">Clear search</string>
+    <string name="more_options">More options</string>
+    <string name="hidden_apps">Hidden apps</string>
+    <string name="sort_az">A to Z</string>
+    <string name="sort_used">Most used</string>
+    <string name="sort_recent">Recently installed</string>
+    <string name="drawer_settings">Drawer settings</string>
+    <string name="fast_scroller">Alphabet</string>
+    <string name="section">Section %1$s</string>
 </resources>

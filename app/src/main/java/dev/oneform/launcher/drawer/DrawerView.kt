@@ -1,86 +1,403 @@
 package dev.oneform.launcher.drawer
 
 import android.content.Context
+import android.content.pm.ShortcutInfo
+import android.graphics.drawable.GradientDrawable
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import dev.oneform.launcher.R
+import dev.oneform.launcher.core.search.Prepared
+import dev.oneform.launcher.core.search.Ranker
+import dev.oneform.launcher.data.Settings
+import dev.oneform.launcher.data.UsageDao
 import dev.oneform.launcher.home.HomeMetrics
 import dev.oneform.launcher.home.IconView
-import dev.oneform.launcher.home.SearchBarView
 import dev.oneform.launcher.icons.IconLoader
 import dev.oneform.launcher.model.AppEntry
+import dev.oneform.launcher.model.ComponentKey
 import dev.oneform.launcher.ui.Dimens
+import dev.oneform.launcher.ui.GlyphDrawable
+import dev.oneform.launcher.ui.GlyphDrawable.Glyph
 import dev.oneform.launcher.ui.Palette
+import dev.oneform.launcher.ui.StateLayerDrawable
 import dev.oneform.launcher.ui.SystemInsets
+import dev.oneform.launcher.ui.TypeScale
 import dev.oneform.launcher.ui.dp
 import kotlin.math.roundToInt
 
 /**
- * Drawer v0 (DESIGN 8, mockup F06): search field at the top, then all apps A to Z in a 5-column grid. The sheet
- * colour is a separate scrim view behind this one, so this view can rise and fade on its own (DESIGN 4). Search,
- * the fast-scroll rail and the frequent row come in phase 06.
+ * The drawer (DESIGN 8, mockup F06, F07): search field with an overflow button; an optional Frequent row (the five most
+ * used apps, hairline under it); all apps in a grid; the letter rail. Typing replaces the grid with results in the same
+ * frame (no animation): apps (at most two rows, the best on a tonal tile), shortcuts (at most four rows), and the
+ * web and Play Store hand-offs. Hidden apps and a locked private space never appear (phases 09, 10).
  */
 class DrawerView(
     context: Context,
     icons: IconLoader,
-    onLaunch: (AppEntry, IconView) -> Unit,
-    onLongPress: (AppEntry, IconView) -> Unit,
+    private val host: Host,
 ) : FrameLayout(context) {
-    val field = SearchBarView(context, SearchBarView.Style.FIELD)
-    val adapter = AppsAdapter(icons, onLaunch, onLongPress)
+    interface Host {
+        fun launch(entry: AppEntry, view: View)
+        fun longPress(entry: AppEntry, view: IconView)
+        fun launchShortcut(info: ShortcutInfo, view: View)
+        fun handoff(web: Boolean, query: String)
+        fun canHandoff(web: Boolean): Boolean
+        fun chooseSort(sort: String)
+        fun openDrawerSettings()
+        /** First search: index shortcuts (in the background) and call [setShortcuts]. */
+        fun loadShortcuts()
+    }
+
+    private val fieldBox = LinearLayout(context)
+    val field = EditText(context)
+    private val clear = ImageView(context)
+    private val more = ImageView(context)
+    val adapter = AppsAdapter(icons, { e, v -> host.launch(e, v) }, { e, v -> host.longPress(e, v) })
     val list = RecyclerView(context)
+    private val rail = FastScroller(context)
+    private val layoutManager = GridLayoutManager(context, Dimens.DRAWER_COLUMNS)
+    private var menu: View? = null
+
     private var insets = SystemInsets.NONE
+    private var palette = Palette.harbor(false)
+    private var columns = Dimens.DRAWER_COLUMNS
+    private var settings = Settings()
+    private var apps: List<AppEntry> = emptyList()
+    private var usage: Map<ComponentKey, UsageDao.Usage> = emptyMap()
+    private var ranker: Ranker? = null
+    private var shortcutIndex: List<Pair<ShortcutInfo, AppEntry>>? = null
+    private var shortcutRanker: Ranker? = null
+    private var shortcutsRequested = false
+    private var sectionStarts = IntArray(0)
+
+    /** The last search's app results (debug dump). */
+    var lastResults: List<String> = emptyList()
+        private set
 
     init {
-        list.layoutManager = GridLayoutManager(context, Dimens.DRAWER_COLUMNS)
+        layoutManager.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+            override fun getSpanSize(position: Int) = if (adapter.rows.getOrNull(position)?.fullWidth == true) columns else 1
+        }
+        list.layoutManager = layoutManager
         list.adapter = adapter
-        list.itemAnimator = null   // results and list changes replace each other without animation
+        list.itemAnimator = null   // results replace each other in the frame (DESIGN 4)
         list.clipToPadding = false
         list.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         list.setHasFixedSize(true)
+        list.setItemViewCacheSize(10)
+        layoutManager.initialPrefetchItemCount = Dimens.DRAWER_COLUMNS * 2
         adapter.rowHeight = dp(Dimens.DRAWER_ROW_H).roundToInt()
+        adapter.onShortcut = { info, v -> host.launchShortcut(info, v) }
+        adapter.onHandoff = { web, q -> host.handoff(web, q) }
+        list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) hideKeyboard()   // scrolling hides the keyboard
+            }
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) = syncRail()
+        })
         addView(list, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(field, LayoutParams(LayoutParams.MATCH_PARENT, dp(Dimens.DRAWER_FIELD_H).roundToInt()))
+        rail.onSection = { i -> sectionStarts.getOrNull(i)?.let { layoutManager.scrollToPositionWithOffset(it, 0) } }
+        addView(rail, LayoutParams(dp(130f).roundToInt(), LayoutParams.MATCH_PARENT, Gravity.END))
+        buildField()
+        addView(fieldBox, LayoutParams(LayoutParams.MATCH_PARENT, dp(Dimens.DRAWER_FIELD_H).roundToInt()))
     }
 
-    fun setApps(apps: List<AppEntry>) = adapter.submit(apps)
+    private fun buildField() {
+        fieldBox.orientation = LinearLayout.HORIZONTAL
+        fieldBox.gravity = Gravity.CENTER_VERTICAL
+        fieldBox.setPadding(dp(16f).roundToInt(), 0, dp(4f).roundToInt(), 0)
+        fieldBox.addView(ImageView(context).apply { tag = "glyph" }, LinearLayout.LayoutParams(dp(24f).roundToInt(), dp(24f).roundToInt()))
+        field.background = null
+        field.setSingleLine()
+        field.setHint(R.string.search_apps)
+        field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        field.imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        field.setPadding(dp(12f).roundToInt(), 0, dp(4f).roundToInt(), 0)
+        field.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) = render()
+        })
+        field.setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_GO) {
+                launchBest()
+                true
+            } else false
+        }
+        fieldBox.addView(field, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        fun button(view: ImageView, desc: Int, onClick: () -> Unit) {
+            view.scaleType = ImageView.ScaleType.CENTER
+            view.contentDescription = context.getString(desc)
+            view.isFocusable = true
+            view.setOnClickListener { onClick() }
+            fieldBox.addView(view, LinearLayout.LayoutParams(dp(Dimens.MIN_TOUCH).roundToInt(), dp(Dimens.MIN_TOUCH).roundToInt()))
+        }
+        button(clear, R.string.clear_search) { field.setText("") }
+        clear.visibility = View.GONE
+        button(more, R.string.more_options) { toggleMenu() }
+    }
+
+    fun applyStyle(metrics: HomeMetrics, palette: Palette) {
+        insets = metrics.insets
+        this.palette = palette
+        columns = metrics.drawerColumns
+        layoutManager.spanCount = columns
+        adapter.palette = palette
+        fieldBox.background = GradientDrawable().apply {
+            setColor(palette.surfaceContainerHigh)
+            cornerRadius = dp(Dimens.R_XL)
+        }
+        (fieldBox.findViewWithTag<ImageView>("glyph"))?.setImageDrawable(GlyphDrawable(Glyph.SEARCH, dp(24f).roundToInt(), palette.onSurfaceVariant))
+        field.setTextColor(palette.onSurface)
+        field.setHintTextColor(palette.onSurfaceVariant)
+        clear.setImageDrawable(GlyphDrawable(Glyph.CLOSE, dp(20f).roundToInt(), palette.onSurfaceVariant))
+        clear.background = StateLayerDrawable(dp(24f), 0, palette.onSurface, palette.accent, dp(Dimens.RING))
+        more.setImageDrawable(GlyphDrawable(Glyph.MORE, dp(24f).roundToInt(), palette.onSurfaceVariant))
+        more.background = StateLayerDrawable(dp(24f), 0, palette.onSurface, palette.accent, dp(Dimens.RING))
+        rail.setPalette(palette)
+        adapter.styler = { view ->
+            view.applyStyle(
+                iconPx = metrics.drawerIconPx, labelTextPx = metrics.labelTextPx, labelLinePx = metrics.labelLinePx,
+                labelGapPx = metrics.labelGapPx, showLabel = true, palette = palette, darkText = false,
+            )
+        }
+        list.recycledViewPool.clear()
+        applyInsets()
+        render()
+    }
+
+    private fun applyInsets() {
+        val fieldTop = insets.top + dp(Dimens.WORKSPACE_TOP_GAP)
+        val side = dp(Dimens.DRAWER_FIELD_SIDE).roundToInt()
+        (fieldBox.layoutParams as LayoutParams).setMargins(insets.left + side, fieldTop.roundToInt(), insets.right + side, 0)
+        val gridTop = (fieldTop + dp(Dimens.DRAWER_FIELD_H) + dp(Dimens.DRAWER_GRID_GAP)).roundToInt()
+        list.setPadding(
+            insets.left + dp(Dimens.DRAWER_SIDE).roundToInt(), gridTop,
+            insets.right + dp(Dimens.DRAWER_RAIL + Dimens.DRAWER_SIDE).roundToInt(), insets.bottom + dp(Dimens.DRAWER_SIDE).roundToInt(),
+        )
+        rail.setPadding(0, gridTop + dp(8f).roundToInt(), insets.right, insets.bottom + dp(16f).roundToInt())
+        fieldBox.requestLayout()
+    }
+
+    // ---- data --------------------------------------------------------------------------------------------------
+
+    fun setApps(list: List<AppEntry>) {
+        apps = list
+        rebuildRanker()
+        render()
+    }
+
+    fun setUsage(map: Map<ComponentKey, UsageDao.Usage>) {
+        usage = map
+        rebuildRanker()
+        if (field.text.isEmpty()) render()
+    }
+
+    fun applySettings(s: Settings) {
+        val changed = s.drawerSort != settings.drawerSort || s.frequentRow != settings.frequentRow
+        settings = s
+        if (changed) render()
+    }
+
+    fun setShortcuts(index: List<Pair<ShortcutInfo, AppEntry>>) {
+        shortcutIndex = index
+        shortcutRanker = Ranker(index.map { Prepared((it.first.shortLabel ?: "").toString()) }, IntArray(index.size))
+        if (field.text.isNotEmpty()) render()
+    }
+
+    private fun rebuildRanker() {
+        val now = System.currentTimeMillis()
+        ranker = Ranker(apps.map { Prepared(it.label) }, IntArray(apps.size) { i ->
+            usage[apps[i].key]?.let { Ranker.boost(it.launches, it.lastUsed, now) } ?: 0
+        })
+    }
+
+    // ---- rows --------------------------------------------------------------------------------------------------
+
+    private fun render() {
+        val q = field.text?.toString().orEmpty()
+        clear.visibility = if (q.isEmpty()) View.GONE else View.VISIBLE
+        if (q.isBlank()) renderBrowse() else renderSearch(q)
+    }
+
+    private fun sortedApps(): List<AppEntry> = when (settings.drawerSort) {
+        "used" -> apps.sortedWith(compareByDescending<AppEntry> { usage[it.key]?.launches ?: 0 }.thenBy { it.label.lowercase() })
+        "recent" -> apps.sortedByDescending { it.info.firstInstallTime }
+        else -> apps
+    }
+
+    private fun renderBrowse() {
+        val rows = ArrayList<DrawerRow>(apps.size + 8)
+        if (settings.frequentRow && settings.drawerSort != "used") {
+            val top = apps.filter { (usage[it.key]?.launches ?: 0) > 0 }
+                .sortedByDescending { usage[it.key]?.launches ?: 0 }.take(columns)
+            if (top.isNotEmpty()) {
+                top.forEach { rows += DrawerRow.App(it) }
+                rows += DrawerRow.Divider   // full width: always starts its own row
+            }
+        }
+        val start = rows.size
+        val sorted = sortedApps()
+        sorted.forEach { rows += DrawerRow.App(it) }
+        // Letter rail only for A to Z.
+        if (settings.drawerSort == "az") {
+            val letters = ArrayList<String>()
+            val starts = ArrayList<Int>()
+            sorted.forEachIndexed { i, e ->
+                val c = Prepared.query(e.label).firstOrNull()?.uppercaseChar()
+                val l = if (c != null && c.isLetter()) c.toString() else "#"
+                if (letters.lastOrNull() != l) {
+                    letters += l
+                    starts += start + i
+                }
+            }
+            sectionStarts = starts.toIntArray()
+            rail.setLetters(letters)
+        } else {
+            sectionStarts = IntArray(0)
+            rail.setLetters(emptyList())
+        }
+        lastResults = emptyList()
+        adapter.submit(rows)
+    }
+
+    private fun renderSearch(q: String) {
+        val r = ranker ?: return
+        if (!shortcutsRequested) {
+            shortcutsRequested = true
+            host.loadShortcuts()
+        }
+        val rows = ArrayList<DrawerRow>()
+        val hits = r.rank(q, columns * 2)
+        hits.forEachIndexed { i, h -> rows += DrawerRow.App(apps[h.index], h.positions, best = i == 0) }
+        lastResults = hits.map { apps[it.index].label }
+        val sIndex = shortcutIndex
+        val sr = shortcutRanker
+        if (sIndex != null && sr != null) {
+            for (h in sr.rank(q, 4)) {
+                val (info, app) = sIndex[h.index]
+                rows += DrawerRow.Shortcut(info, app, null)
+            }
+        }
+        if (hits.isEmpty()) rows += DrawerRow.Message(context.getString(R.string.no_match, q))
+        if (host.canHandoff(true)) rows += DrawerRow.Handoff(true, q)
+        if (host.canHandoff(false)) rows += DrawerRow.Handoff(false, q)
+        rail.setLetters(emptyList())
+        adapter.submit(rows)
+        list.scrollToPosition(0)
+    }
+
+    private fun syncRail() {
+        if (sectionStarts.isEmpty()) return
+        val first = layoutManager.findFirstVisibleItemPosition()
+        var s = 0
+        for (i in sectionStarts.indices) if (sectionStarts[i] <= first) s = i
+        rail.setCurrent(s)
+    }
+
+    private fun launchBest() {
+        val best = adapter.rows.firstOrNull { it is DrawerRow.App } as? DrawerRow.App ?: return
+        host.launch(best.entry, field)
+    }
+
+    // ---- menu --------------------------------------------------------------------------------------------------
+
+    private fun toggleMenu() {
+        menu?.let { removeView(it); menu = null; return }
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply { setColor(palette.surfaceContainerHigh); cornerRadius = dp(Dimens.R_LG) }
+            elevation = dp(6f)
+            setPadding(0, dp(8f).roundToInt(), 0, dp(8f).roundToInt())
+            isClickable = true
+        }
+        fun row(text: Int, checked: Boolean? = null, enabled: Boolean = true, onClick: () -> Unit) {
+            box.addView(TextView(context).apply {
+                setText(text)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, TypeScale.BODY)
+                setTextColor(palette.onSurface)
+                minHeight = dp(48f).roundToInt()
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16f).roundToInt(), 0, dp(16f).roundToInt(), 0)
+                if (checked == true) {
+                    val g = GlyphDrawable(Glyph.CHECK, dp(20f).roundToInt(), palette.accent).apply { setBounds(0, 0, dp(20f).roundToInt(), dp(20f).roundToInt()) }
+                    setCompoundDrawablesRelative(null, null, g, null)
+                }
+                background = StateLayerDrawable(dp(Dimens.R_MD), 0, palette.onSurface, palette.accent, dp(Dimens.RING))
+                isEnabled = enabled
+                alpha = if (enabled) 1f else 0.38f
+                isFocusable = enabled
+                setOnClickListener {
+                    removeView(box)
+                    menu = null
+                    onClick()
+                }
+            }, LinearLayout.LayoutParams(dp(232f).roundToInt(), ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        row(R.string.hidden_apps, enabled = false) {}   // phase 09
+        row(R.string.sort_az, settings.drawerSort == "az") { host.chooseSort("az") }
+        row(R.string.sort_used, settings.drawerSort == "used") { host.chooseSort("used") }
+        row(R.string.sort_recent, settings.drawerSort == "recent") { host.chooseSort("recent") }
+        row(R.string.drawer_settings) { host.openDrawerSettings() }
+        val lp = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.TOP)
+        lp.topMargin = (insets.top + dp(Dimens.WORKSPACE_TOP_GAP) + dp(Dimens.DRAWER_FIELD_H)).roundToInt()
+        lp.marginEnd = insets.right + dp(16f).roundToInt()
+        addView(box, lp)
+        menu = box
+    }
+
+    // ---- state -------------------------------------------------------------------------------------------------
 
     fun canScrollUp() = list.canScrollVertically(-1)
 
     fun scrollToTop() = list.scrollToPosition(0)
 
-    fun applyStyle(metrics: HomeMetrics, palette: Palette) {
-        insets = metrics.insets
-        field.applyPalette(palette)
-        (list.layoutManager as GridLayoutManager).spanCount = metrics.drawerColumns
-        adapter.styler = { view ->
-            view.applyStyle(
-                iconPx = metrics.drawerIconPx,
-                labelTextPx = metrics.labelTextPx,
-                labelLinePx = metrics.labelLinePx,
-                labelGapPx = metrics.labelGapPx,
-                showLabel = true,
-                palette = palette,
-                darkText = false,
-            )
+    /** Opens search: focus and, if asked, the keyboard ([text] prefilled from a hardware key). */
+    fun focusSearch(showKeyboard: Boolean, text: String? = null) {
+        if (text != null) {
+            field.setText(text)
+            field.setSelection(field.text.length)
         }
-        for (i in 0 until list.childCount) (list.getChildAt(i) as? IconView)?.let { adapter.styler?.invoke(it) }
-        applyInsets()
+        field.requestFocus()
+        if (showKeyboard) field.post {
+            context.getSystemService(InputMethodManager::class.java).showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+        }
     }
 
-    private fun applyInsets() {
-        val fieldTop = insets.top + dp(Dimens.WORKSPACE_TOP_GAP)
-        val fieldParams = field.layoutParams as LayoutParams
-        val side = dp(Dimens.DRAWER_FIELD_SIDE).roundToInt()
-        fieldParams.setMargins(insets.left + side, fieldTop.roundToInt(), insets.right + side, 0)
-        val gridTop = fieldTop + dp(Dimens.DRAWER_FIELD_H) + dp(Dimens.DRAWER_GRID_GAP)
-        list.setPadding(
-            insets.left + dp(Dimens.DRAWER_SIDE).roundToInt(),
-            gridTop.roundToInt(),
-            insets.right + dp(Dimens.DRAWER_RAIL + Dimens.DRAWER_SIDE).roundToInt(),
-            insets.bottom + dp(Dimens.DRAWER_SIDE).roundToInt(),
-        )
-        field.layoutParams = fieldParams
+    fun hideKeyboard() {
+        context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(field.windowToken, 0)
+    }
+
+    /** Back inside the drawer (DESIGN 8): the menu, then the search text (the system already hid the keyboard). */
+    fun onBack(): Boolean {
+        menu?.let { removeView(it); menu = null; return true }
+        if (field.text.isNotEmpty()) {
+            field.setText("")
+            return true
+        }
+        return false
+    }
+
+    /** The drawer closed: reset search and focus. */
+    fun onClosed() {
+        menu?.let { removeView(it); menu = null }
+        hideKeyboard()
+        if (field.text.isNotEmpty()) field.setText("")
+        field.clearFocus()
     }
 }

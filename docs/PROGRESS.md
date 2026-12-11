@@ -83,10 +83,10 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 
 ## Phase 06: Drawer and search
 
-- [ ] T1 Search core with tests and benchmark
-- [ ] T2 Final drawer and fast scroller
-- [ ] T3 Search UI, keyboard behaviour, dock pill
-- [ ] Acceptance 1 to 8
+- [x] T1 Search core with tests and benchmark
+- [x] T2 Final drawer and fast scroller
+- [x] T3 Search UI, keyboard behaviour, dock pill
+- [x] Acceptance 1 to 8 (5 TalkBack, 6 and 8: implemented, not exercised; see log)
 
 ## Phase 07: Settings, onboarding, default-home reliability
 
@@ -377,3 +377,27 @@ eagerly (edit tray, grid panel, folder panel, picker) cost about 20 ms in `build
 The rest is code growth (class loading); phase 12's baseline profile is the remedy. Widget work before the first
 frame is now none: placeholders without provider lookups, listening and live views after the first frame.
 Memory with three widgets: PSS 37.1 MB (native 26.5).
+
+### 2026-12-11: phase 06, drawer and search
+
+Built: `core/search` (`Prepared`/normaliser with an index map back to the label, `Matcher` with six classes and
+match positions, `Ranker` with a usage boost and reused arrays), usage recording on every launch (`bindUsage`),
+drawer settings (`drawerSort`, `frequentRow`, `drawerKeyboard`), the final `DrawerView` (real search field with clear
+and overflow, frequent row, A to Z grid, sort modes, overflow menu), `AppsAdapter` with typed rows, `FastScroller`
+(rail, bubble, tick, slider semantics), search results (apps with the best on a tonal tile and emphasised letters,
+shortcuts indexed on the first search, web and store hand-offs, no-match line), Back order, hardware-keyboard search,
+pill opens search with the keyboard. JVM tests: 43 (adds `SearchTest` incl. the benchmark).
+
+Measured: search mean 0.033 ms per query over 500 synthetic apps (JVM, budget 1 ms).
+
+Acceptance (emulator):
+1. "ma": Maps (tile, "Ma" bold), Gmail, Camera, Messages; Files' "Images" shortcut; "Search the web" (no store on the
+   image). Enter (Go) launches the best match.
+2. "cmra" -> Camera; initials and accents covered by `SearchTest` ("gm" -> Google Maps, "cafe" = "Café").
+3. Five launches of Contacts move it from fifth to first for "c".
+4. Back: clears the text (drawer stays), then closes the drawer; the keyboard's own Back comes first.
+5. The rail jumps by letter with the bubble and ticks; TalkBack slider not checked.
+6. Not exercised: the image has 20 apps, so there is no real fling; the bind counter is in `dump`.
+7. Staging drawer open/close: p95 23 ms, p99 32 ms (earlier phases: p99 23 ms with the simpler drawer). Memory after
+   ten open/close cycles: no growth.
+8. Sort modes and the frequent-row switch are wired (`set drawerSort`, `set frequentRow`); not checked on screen.

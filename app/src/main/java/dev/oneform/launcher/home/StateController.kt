@@ -52,6 +52,10 @@ class StateController(
     var drawerBlocked: () -> Boolean = { false }
     var onTapOutside: (() -> Unit)? = null
 
+    /** Back in the drawer: true when the drawer consumed it (search text cleared, DESIGN 8). */
+    var drawerBack: () -> Boolean = { false }
+    var onStateChanged: ((State) -> Unit)? = null
+
     private var dragging = false
     private var dragStartY = 0f
     private var dragStartProgress = 0f
@@ -90,7 +94,7 @@ class StateController(
     /** Back below API 33. True when it closed something. */
     fun handleBack(): Boolean {
         if (state == State.HOME && progress == 0f) return false
-        closeDrawer()
+        if (!drawerBack()) closeDrawer()
         return true
     }
 
@@ -237,9 +241,11 @@ class StateController(
 
     private fun onSettled(target: Float) {
         setLayers(false)
+        val before = state
         state = if (target >= 1f) State.DRAWER else State.HOME
         if (state == State.HOME) drawer.scrollToTop()
         updateBackCallback()
+        if (before != state) onStateChanged?.invoke(state)
     }
 
     private fun setProgress(p: Float) {
@@ -289,7 +295,7 @@ class StateController(
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    private fun simpleBack() = OnBackInvokedCallback { closeDrawer() }
+    private fun simpleBack() = OnBackInvokedCallback { if (!drawerBack()) closeDrawer() }
 
     /** Predictive back (API 34+): the gesture scrubs the drawer down to 60% open; release closes it. */
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
@@ -305,6 +311,8 @@ class StateController(
 
         override fun onBackCancelled() = openDrawer()
 
-        override fun onBackInvoked() = closeDrawer()
+        override fun onBackInvoked() {
+            if (drawerBack()) openDrawer() else closeDrawer()
+        }
     }
 }

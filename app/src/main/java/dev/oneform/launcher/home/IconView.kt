@@ -57,6 +57,20 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
     private val cellRect = RectF()
     private val tmp = Rect()
 
+    /** Search: label chars to emphasise (indices into the label), and the best match's tonal tile (DESIGN 8). */
+    private var emphasis: IntArray? = null
+    private var tile = false
+    private var tileColor = 0
+    private var mutedColor = 0
+    private var labelLayout: android.text.StaticLayout? = null
+
+    fun setSearchStyle(positions: IntArray?, best: Boolean) {
+        emphasis = positions
+        tile = best
+        labelLayout = null
+        invalidate()
+    }
+
     private var pressProgress = 0f
     private var pressAnim: ValueAnimator? = null
     private var wasPressed = false
@@ -88,6 +102,7 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         this.label = label
         this.icon = icon
         preview = null
+        labelLayout = null
         contentDescription = label
         updateShownLabel()
         invalidate()
@@ -121,6 +136,9 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         }
         ringColor = palette.accent
         panelStateColor = palette.onSurface
+        tileColor = palette.accentContainer
+        mutedColor = palette.onSurfaceVariant
+        labelLayout = null
         plateColor = Palette.withAlpha(palette.surface, 0.72f)
         ringPaint.color = ringColor
         updateShownLabel()
@@ -169,6 +187,12 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
 
     override fun onDraw(canvas: Canvas) {
         computeIconRect()
+        if (tile) {
+            fillPaint.color = tileColor
+            val inset = dp(4f)
+            cellRect.set(inset, inset, width - inset, height - inset)
+            canvas.drawRoundRect(cellRect, dp(Dimens.R_MD), dp(Dimens.R_MD), fillPaint)
+        }
         drawStateFill(canvas)
 
         if (icon != null || preview != null) {
@@ -184,7 +208,29 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
             canvas.restoreToCount(save)
         }
 
-        if (showLabel && shownLabel.isNotEmpty()) {
+        val marks = emphasis
+        if (showLabel && marks != null && shownLabel.isNotEmpty()) {
+            // Matched letters in on-surface medium, the rest in on-surface-variant (DESIGN 8).
+            val layout = labelLayout ?: run {
+                val span = android.text.SpannableString(label)
+                span.setSpan(android.text.style.ForegroundColorSpan(mutedColor), 0, label.length, 0)
+                for (i in marks) if (i in label.indices) {
+                    span.setSpan(android.text.style.ForegroundColorSpan(labelPaint.color), i, i + 1, 0)
+                    span.setSpan(android.text.style.StyleSpan(Typeface.BOLD), i, i + 1, 0)
+                }
+                val w = (width - dp(Dimens.LABEL_SIDE * 2)).toInt().coerceAtLeast(1)
+                android.text.StaticLayout.Builder.obtain(span, 0, span.length, labelPaint, w)
+                    .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER).setMaxLines(1)
+                    .setEllipsize(TextUtils.TruncateAt.END).setIncludePad(false).build()
+                    .also { labelLayout = it }
+            }
+            val save = canvas.save()
+            canvas.translate(dp(Dimens.LABEL_SIDE), iconRect.bottom + labelGap + (labelLine - layout.height) / 2f)
+            labelPaint.textAlign = Paint.Align.LEFT
+            layout.draw(canvas)
+            labelPaint.textAlign = Paint.Align.CENTER
+            canvas.restoreToCount(save)
+        } else if (showLabel && shownLabel.isNotEmpty()) {
             val lineTop = iconRect.bottom + labelGap
             val fm = labelPaint.fontMetrics
             val baseline = lineTop + (labelLine - (fm.descent - fm.ascent)) / 2f - fm.ascent

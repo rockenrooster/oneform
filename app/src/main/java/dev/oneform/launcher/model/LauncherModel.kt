@@ -46,6 +46,8 @@ class LauncherModel(
         fun bindLayout(layout: HomeLayout, complete: Boolean)
         fun bindApps(apps: List<AppEntry>)
         fun iconsUpdated()
+        /** Launch counts for search ranking, the frequent row and the "most used" sort (phase 06). */
+        fun bindUsage(usage: Map<ComponentKey, dev.oneform.launcher.data.UsageDao.Usage>) {}
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -56,6 +58,8 @@ class LauncherModel(
     private lateinit var itemDao: ItemDao
     private lateinit var iconDb: IconDb
     private lateinit var overrideDao: OverrideDao
+    private lateinit var usageDao: dev.oneform.launcher.data.UsageDao
+    private var usage: Map<Pair<String, Long>, dev.oneform.launcher.data.UsageDao.Usage> = emptyMap()
     private var labelOverrides: Map<Pair<String, Long>, String> = emptyMap()
     private var settings = Settings()
     private val items = ArrayList<ItemInfo>()
@@ -99,6 +103,8 @@ class LauncherModel(
         val db = LauncherDb(context)
         itemDao = ItemDao(db)
         overrideDao = OverrideDao(db)
+        usageDao = dev.oneform.launcher.data.UsageDao(db)
+        usage = usageDao.loadAll()
         labelOverrides = overrideDao.loadAll().mapNotNull { (k, o) -> o.label?.let { k to it } }.toMap()
         iconDb = IconDb(context)
         icons.iconDb = iconDb
@@ -158,6 +164,32 @@ class LauncherModel(
         post { it.bindSettings(settings) }
         post { it.bindLayout(visibleLayout(), complete = true) }
         post { it.bindApps(apps) }
+        postUsage()
+    }
+
+    private fun postUsage() {
+        val byKey = HashMap<ComponentKey, dev.oneform.launcher.data.UsageDao.Usage>()
+        for (e in apps) usage[e.key.component.flattenToString() to serials.serial(e.key.user)]?.let { byKey[e.key] = it }
+        post { it.bindUsage(byKey) }
+    }
+
+    /** Every launch, from anywhere (phase 06). */
+    fun recordLaunch(key: ComponentKey) = handler.post {
+        if (!loaded) return@post
+        val comp = key.component.flattenToString()
+        val serial = serials.serial(key.user)
+        val now = System.currentTimeMillis()
+        usageDao.recordLaunch(comp, serial, now)
+        val old = usage[comp to serial]
+        usage = usage + ((comp to serial) to dev.oneform.launcher.data.UsageDao.Usage((old?.launches ?: 0) + 1, now))
+        postUsage()
+    }
+
+    /** Every app's menu shortcuts, for search (indexed once, on the first search). */
+    fun loadSearchShortcuts(onResult: (List<Pair<android.content.pm.ShortcutInfo, AppEntry>>) -> Unit) = handler.post {
+        val out = ArrayList<Pair<android.content.pm.ShortcutInfo, AppEntry>>()
+        if (shortcuts().hasPermission()) for (e in apps) for (s in shortcuts().forActivity(e.key.component, e.key.user)) out += s to e
+        main.post { onResult(out) }
     }
 
     private fun loadItems() {
@@ -288,6 +320,7 @@ class LauncherModel(
         if (layoutChanged) updatePageCount()
         post { it.bindLayout(visibleLayout(), complete = true) }
         post { it.bindApps(apps) }
+        postUsage()
         Trace.endSection()
 
         // Icons: re-render what is stale, store it, drop what no longer exists.

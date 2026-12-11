@@ -19,6 +19,10 @@ data class Settings(
     val defaultPage: Int = 0,
     val showSearchPill: Boolean = true,
     val dockLabels: Boolean = false,
+    /** Drawer (DESIGN 8): "az", "used" or "recent". */
+    val drawerSort: String = "az",
+    val frequentRow: Boolean = true,
+    val drawerKeyboard: Boolean = false,
 ) {
     /** Snapping step in units: half cells with subgrid positioning, whole cells without. */
     val step: Int get() = if (subgrid) 1 else 2
@@ -50,6 +54,9 @@ class Prefs(context: Context) {
             defaultPage = sp.getInt("defaultPage", d.defaultPage).coerceAtLeast(0),
             showSearchPill = sp.getBoolean("showSearchPill", d.showSearchPill),
             dockLabels = sp.getBoolean("dockLabels", d.dockLabels),
+            drawerSort = sp.getString("drawerSort", d.drawerSort)?.takeIf { it in SORTS } ?: d.drawerSort,
+            frequentRow = sp.getBoolean("frequentRow", d.frequentRow),
+            drawerKeyboard = sp.getBoolean("drawerKeyboard", d.drawerKeyboard),
         )
     }
 
@@ -60,6 +67,8 @@ class Prefs(context: Context) {
             .putBoolean("showLabels", s.showLabels).putBoolean("subgrid", s.subgrid)
             .putInt("defaultPage", s.defaultPage).putBoolean("showSearchPill", s.showSearchPill)
             .putBoolean("dockLabels", s.dockLabels)
+            .putString("drawerSort", s.drawerSort).putBoolean("frequentRow", s.frequentRow)
+            .putBoolean("drawerKeyboard", s.drawerKeyboard)
             .apply()
     }
 
@@ -75,10 +84,14 @@ class Prefs(context: Context) {
         "defaultPage" -> s.copy(defaultPage = value.toInt().coerceAtLeast(0))
         "showSearchPill" -> s.copy(showSearchPill = value.toBoolean())
         "dockLabels" -> s.copy(dockLabels = value.toBoolean())
+        "drawerSort" -> if (value in SORTS) s.copy(drawerSort = value) else null
+        "frequentRow" -> s.copy(frequentRow = value.toBoolean())
+        "drawerKeyboard" -> s.copy(drawerKeyboard = value.toBoolean())
         else -> null
     }
 
     private companion object {
         const val KEY_INITIALIZED = "layoutInitialized"
+        val SORTS = setOf("az", "used", "recent")
     }
 }

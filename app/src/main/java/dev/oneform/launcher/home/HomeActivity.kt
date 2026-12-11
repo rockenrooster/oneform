@@ -75,6 +75,12 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     private var fullyDrawnReported = false
     private var keepPage = -1
     private var started = false
+    private val handoffAvailable = HashMap<Boolean, Boolean>()
+
+    /** The search hand-off rows (DESIGN 8): OneForm has no network access, so the text goes to other apps. */
+    private fun handoffIntent(web: Boolean, query: String): Intent =
+        if (web) Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, query)
+        else Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(query)))
     private var widgetsListening = false
 
     /**
@@ -154,11 +160,23 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         pill.applyPalette(palette)
 
         val scrim = View(this).apply { setBackgroundColor(palette.drawerSheet) }
-        val drawer = DrawerView(
-            this, graph.iconLoader,
-            { entry, view -> launch(entry.key, view) },
-            { entry, view -> startDrawerDrag(entry, view) },
-        )
+        val drawer = DrawerView(this, graph.iconLoader, object : DrawerView.Host {
+            override fun launch(entry: AppEntry, view: View) = this@HomeActivity.launch(entry.key, view)
+            override fun longPress(entry: AppEntry, view: IconView) = startDrawerDrag(entry, view)
+            override fun launchShortcut(info: android.content.pm.ShortcutInfo, view: View) =
+                this@HomeActivity.launchShortcut(info.`package`, info.id, info.userHandle, view)
+            override fun handoff(web: Boolean, query: String) {
+                runCatching { startActivity(handoffIntent(web, query)) }
+            }
+            override fun canHandoff(web: Boolean): Boolean = handoffAvailable.getOrPut(web) {
+                handoffIntent(web, "x").resolveActivity(packageManager) != null
+            }
+            override fun chooseSort(sort: String) { graph.model.setValue("drawerSort", sort) }
+            override fun openDrawerSettings() {
+                startActivity(Intent(this@HomeActivity, dev.oneform.launcher.settings.SettingsActivity::class.java))
+            }
+            override fun loadShortcuts() { graph.model.loadSearchShortcuts { list -> views?.drawer?.setShortcuts(list) } }
+        })
         val bar = DropTargetBar(this).apply { applyPalette(palette) }
         val snackbar = Snackbar(this).apply { applyPalette(palette) }
 
@@ -282,7 +300,15 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             if (kotlin.math.abs(pos - pos.roundToInt()) < 0.01f) v.edit.onPageChanged()
         }
         home.onMetricsChanged = { m -> drawer.applyStyle(m, palette) }
-        pill.setOnClickListener { state.openDrawer() }
+        pill.setOnClickListener {
+            state.openDrawer()
+            drawer.focusSearch(showKeyboard = true)
+        }
+        state.drawerBack = { drawer.onBack() }
+        state.onStateChanged = { st ->
+            if (st == StateController.State.HOME) drawer.onClosed()
+            else if (v.settings.drawerKeyboard && !drawer.field.hasFocus()) drawer.focusSearch(showKeyboard = true)
+        }
 
         holdFirstDraw()
         hints.start()
@@ -327,6 +353,25 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         v.state.defaultPage = settings.defaultPage
         for (page in v.workspace.pages) page.setGrid(settings.cols, settings.rows)
         v.edit.onPageChanged()
+        v.drawer.applySettings(settings)
+    }
+
+    override fun bindUsage(usage: Map<ComponentKey, dev.oneform.launcher.data.UsageDao.Usage>) {
+        views?.drawer?.setUsage(usage)
+    }
+
+    /** Typing on a hardware keyboard on the home screen opens search with that text (DESIGN 5). */
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        val v = views
+        val ch = event.unicodeChar
+        if (v != null && v.state.state == StateController.State.HOME && !v.edit.active && !v.drag.isDragging &&
+            ch != 0 && !Character.isISOControl(ch) && !Character.isWhitespace(ch)
+        ) {
+            v.state.openDrawer()
+            v.drawer.focusSearch(showKeyboard = false, text = String(Character.toChars(ch)))
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun bindLayout(layout: HomeLayout, complete: Boolean) = bindLayoutInternal(layout, animate = false)
@@ -1078,9 +1123,10 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
 
     // ---- launching ---------------------------------------------------------------------------------------------
 
-    private fun launch(key: ComponentKey, view: IconView) {
+    private fun launch(key: ComponentKey, view: View) {
+        graph.model.recordLaunch(key)
         val iconRect = Rect()
-        view.iconBounds(iconRect)
+        if (view is IconView) view.iconBounds(iconRect) else iconRect.set(0, 0, view.width, view.height)
         val loc = IntArray(2)
         view.getLocationOnScreen(loc)
         val sourceBounds = Rect(iconRect).apply { offset(loc[0], loc[1]) }
@@ -1199,6 +1245,9 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         out.put("homeItems", v.layout?.items?.size ?: 0)
         out.put("grid", "${v.settings.cols}x${v.settings.rows}")
         out.put("darkText", v.hints.darkText)
+        out.put("results", JSONArray(v.drawer.lastResults))
+        out.put("drawerBinds", v.drawer.adapter.binds)
+        out.put("drawerBindsWithIcon", v.drawer.adapter.bindsWithIcon)
         v.home.metrics?.let { m ->
             out.put("geom", JSONObject().apply {
                 put("wsLeft", m.workspaceLeft.toDouble()); put("wsTop", m.workspaceTop.toDouble())
@@ -1242,6 +1291,10 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             )
             "clear_layout" -> graph.model.debugClearLayout()
             "make_folder" -> graph.model.debugFolder(intent.getIntExtra("n", 20))
+            "search" -> {
+                v.state.openDrawer(animate = false)
+                v.drawer.focusSearch(showKeyboard = false, text = intent.getStringExtra("q") ?: "")
+            }
             "add_widget" -> {
                 val cls = intent.getStringExtra("provider") ?: return false
                 val info = android.appwidget.AppWidgetManager.getInstance(this).getInstalledProvidersForProfile(android.os.Process.myUserHandle())
