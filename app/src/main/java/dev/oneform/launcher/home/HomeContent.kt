@@ -5,7 +5,7 @@ import android.view.View
 import android.view.ViewGroup
 import dev.oneform.launcher.ui.Palette
 import dev.oneform.launcher.ui.SystemInsets
-import dev.oneform.launcher.ui.TypeScale
+import dev.oneform.launcher.data.Settings
 import kotlin.math.roundToInt
 
 /**
@@ -21,16 +21,7 @@ class HomeContent(
     val pill: SearchBarView,
     private val insets: () -> SystemInsets,
 ) : ViewGroup(context) {
-    data class Config(
-        val cols: Int = 5,
-        val rows: Int = 6,
-        val dockCount: Int = 5,
-        val iconScale: Float = 1f,
-        val labelSizeSp: Float = TypeScale.LABEL_ICON,
-        val showSearchPill: Boolean = true,
-    )
-
-    var config = Config()
+    var config = Settings()
         set(value) {
             field = value
             metrics = null
@@ -70,7 +61,7 @@ class HomeContent(
             labelTextPx = m.labelTextPx,
             labelLinePx = m.labelLinePx,
             labelGapPx = m.labelGapPx,
-            showLabel = if (inDock) m.dockLabels && m.showLabels else m.showLabels,
+            showLabel = m.showLabels && if (inDock) config.dockLabels else config.showLabels,
             palette = palette,
             darkText = darkText,
         )

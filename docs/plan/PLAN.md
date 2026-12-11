@@ -306,7 +306,9 @@ drawn at draw time, never baked.
 
 `IconCache`: workspace and dock icons are held by their views; everything else lives in a byte-sized `LruCache`
 (default 16 MB) with the average colour as an instant placeholder. The drawer prefetches two rows ahead in the scroll
-direction.
+direction. In memory, icons are hardware bitmaps (uploaded on an icon thread, never on the render thread), except the
+dock and first page at cold start, which stay software: a hardware copy per icon before the first frame cost +120 ms
+on the emulator (phase 02). `icons.db` is always written from the software original.
 
 ### 6.5 Search
 

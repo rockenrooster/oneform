@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
 import dev.oneform.launcher.boot.BootLog
+import dev.oneform.launcher.data.UserSerials
 import dev.oneform.launcher.home.HomeActivity
 import dev.oneform.launcher.icons.IconLoader
 import dev.oneform.launcher.model.AppsRepository
@@ -26,14 +27,15 @@ class AppGraph(val app: Context) {
         Handler(thread.looper)
     }
 
-    val iconLoader by lazy { IconLoader(app) }
+    val userSerials by lazy { UserSerials(app) }
+    val iconLoader by lazy { IconLoader(app, userSerials) }
 
     val appsRepository by lazy {
         unlockGate.assertUnlocked("LauncherApps")
         AppsRepository(app, modelHandler)
     }
 
-    val model by lazy { LauncherModel(app, modelHandler, appsRepository, iconLoader) }
+    val model by lazy { LauncherModel(app, modelHandler, unlockGate, iconLoader, userSerials) { appsRepository } }
 
     /** The live home activity, for the debug receiver. */
     @Volatile var home: WeakReference<HomeActivity>? = null

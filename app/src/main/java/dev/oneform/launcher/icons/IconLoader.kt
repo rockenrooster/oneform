@@ -7,16 +7,19 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.LruCache
+import dev.oneform.launcher.data.IconDb
+import dev.oneform.launcher.data.UserSerials
 import dev.oneform.launcher.model.AppEntry
 import dev.oneform.launcher.model.ComponentKey
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * System icons rendered to bitmaps at the current icon size (PLAN 6.4; packs, shapes and the `icons.db` cache come in
- * phases 02 and 09). Bitmaps live in a byte-sized LRU; views that show an icon hold their own reference.
+ * Icons at the current size (PLAN 6.4): memory LRU -> `icons.db` -> rendered from the system icon. The model keeps
+ * `icons.db` current (it knows package update times); this class only reads it. Views that show an icon hold their
+ * own reference, so the LRU only bounds what is not on screen. Packs and shapes come in phase 09.
  */
-class IconLoader(context: Context) {
+class IconLoader(context: Context, private val serials: UserSerials) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val threadCount = AtomicInteger()
@@ -31,7 +34,10 @@ class IconLoader(context: Context) {
     }
     private val inFlight = HashSet<ComponentKey>()
 
-    /** Edge length of rendered icons in px. Changing it drops the cache. */
+    /** Set by the model after the unlock. */
+    @Volatile var iconDb: IconDb? = null
+
+    /** Edge length of rendered icons in px. Changing it drops the memory cache. */
     @Volatile var sizePx: Int = 0
         set(value) {
             if (field != value) {
@@ -42,15 +48,59 @@ class IconLoader(context: Context) {
 
     fun peek(key: ComponentKey): Bitmap? = cache.get(key)
 
-    /** Renders on the calling thread (never main) unless cached. */
+    /** Caches [bitmap] as a hardware bitmap. The caller hands it over: a software [bitmap] is recycled. */
+    fun put(key: ComponentKey, bitmap: Bitmap) {
+        cache.put(key, toHardware(bitmap))
+    }
+
+    /**
+     * Hardware bitmaps live in graphics memory and are uploaded here, on a background thread, instead of on the render
+     * thread the first time a page is drawn (that upload was a 46 ms frame on the first swipe to a page). They cannot
+     * be drawn into a software canvas: icons.db is written from the software original before this. The software
+     * original is recycled at once rather than left for the GC (its pixels are native memory).
+     */
+    private fun toHardware(bitmap: Bitmap): Bitmap {
+        if (bitmap.config == Bitmap.Config.HARDWARE) return bitmap
+        val hw = bitmap.copy(Bitmap.Config.HARDWARE, false) ?: return bitmap
+        bitmap.recycle()
+        return hw
+    }
+
+    fun dbKey(key: ComponentKey) = IconDb.Key(key.component.flattenToString(), serials.serial(key.user))
+
+    /**
+     * Decodes the cached bitmaps of [keys] from `icons.db` into memory. Returns the keys found. [hardware] false is for
+     * the first frame: a hardware copy costs an allocation and upload per icon before the first draw (+120 ms for one
+     * page on the emulator), while software bitmaps upload during that draw anyway. Everything else is hardware, so
+     * later pages never upload on the render thread.
+     */
+    fun preload(keys: Collection<ComponentKey>, hardware: Boolean = true): Set<ComponentKey> {
+        val db = iconDb ?: return emptySet()
+        val wanted = keys.filter { cache.get(it) == null }
+        if (wanted.isEmpty()) return keys.toSet()
+        val byDbKey = wanted.associateBy { dbKey(it) }
+        val found = HashSet<ComponentKey>(keys.size)
+        keys.filterTo(found) { cache.get(it) != null }
+        for ((k, entry) in db.get(byDbKey.keys)) {
+            val bitmap = IconDb.decode(entry.bitmap) ?: continue
+            if (bitmap.width != sizePx) continue
+            val key = byDbKey.getValue(k)
+            cache.put(key, if (hardware) toHardware(bitmap) else bitmap)
+            found += key
+        }
+        return found
+    }
+
+    /** Memory, then `icons.db`, then rendered; on the calling thread (never main). */
     fun loadSync(entry: AppEntry): Bitmap {
         cache.get(entry.key)?.let { return it }
-        val bitmap = render(entry)
+        if (preload(listOf(entry.key)).contains(entry.key)) cache.get(entry.key)?.let { return it }
+        val bitmap = toHardware(render(entry))
         cache.put(entry.key, bitmap)
         return bitmap
     }
 
-    /** Renders on an icon thread; [onLoaded] runs on the main thread. */
+    /** Loads on an icon thread; [onLoaded] runs on the main thread. */
     fun loadAsync(entry: AppEntry, onLoaded: (ComponentKey, Bitmap) -> Unit) {
         cache.get(entry.key)?.let { onLoaded(entry.key, it); return }
         synchronized(inFlight) { if (!inFlight.add(entry.key)) return }
@@ -61,7 +111,8 @@ class IconLoader(context: Context) {
         }
     }
 
-    private fun render(entry: AppEntry): Bitmap {
+    /** Renders the system icon at [sizePx]; any background thread. */
+    fun render(entry: AppEntry): Bitmap {
         val size = sizePx.coerceAtLeast(1)
         val metrics = app.resources.displayMetrics
         // Ask for a density whose 48 dp icon is at least as large as the bitmap.

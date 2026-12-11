@@ -1,0 +1,84 @@
+package dev.oneform.launcher.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import dev.oneform.launcher.ui.TypeScale
+
+/**
+ * Every preference as one immutable snapshot (PLAN 6.2): a change replaces the whole object. Grid sizes are in
+ * cells; item coordinates in the database are units (2 per cell).
+ */
+data class Settings(
+    val cols: Int = 5,
+    val rows: Int = 6,
+    val dockCount: Int = 5,
+    val iconScale: Float = 1f,
+    val labelSizeSp: Float = TypeScale.LABEL_ICON,
+    val showLabels: Boolean = true,
+    val subgrid: Boolean = false,
+    val defaultPage: Int = 0,
+    val showSearchPill: Boolean = true,
+    val dockLabels: Boolean = false,
+) {
+    /** Snapping step in units: half cells with subgrid positioning, whole cells without. */
+    val step: Int get() = if (subgrid) 1 else 2
+
+    companion object {
+        const val MIN_GRID = 3
+        const val MAX_GRID = 12
+    }
+}
+
+/** One `SharedPreferences` file. Credential-encrypted storage: read on the model thread after the unlock. */
+class Prefs(context: Context) {
+    private val sp: SharedPreferences = context.getSharedPreferences("oneform", Context.MODE_PRIVATE)
+
+    var layoutInitialized: Boolean
+        get() = sp.getBoolean(KEY_INITIALIZED, false)
+        set(value) = sp.edit().putBoolean(KEY_INITIALIZED, value).apply()
+
+    fun load(): Settings {
+        val d = Settings()
+        return Settings(
+            cols = sp.getInt("cols", d.cols).coerceIn(Settings.MIN_GRID, Settings.MAX_GRID),
+            rows = sp.getInt("rows", d.rows).coerceIn(Settings.MIN_GRID, Settings.MAX_GRID),
+            dockCount = sp.getInt("dockCount", d.dockCount).coerceIn(0, 10),
+            iconScale = sp.getFloat("iconScale", d.iconScale).coerceIn(0.6f, 1.3f),
+            labelSizeSp = sp.getFloat("labelSizeSp", d.labelSizeSp).coerceIn(10f, 15f),
+            showLabels = sp.getBoolean("showLabels", d.showLabels),
+            subgrid = sp.getBoolean("subgrid", d.subgrid),
+            defaultPage = sp.getInt("defaultPage", d.defaultPage).coerceAtLeast(0),
+            showSearchPill = sp.getBoolean("showSearchPill", d.showSearchPill),
+            dockLabels = sp.getBoolean("dockLabels", d.dockLabels),
+        )
+    }
+
+    fun save(s: Settings) {
+        sp.edit()
+            .putInt("cols", s.cols).putInt("rows", s.rows).putInt("dockCount", s.dockCount)
+            .putFloat("iconScale", s.iconScale).putFloat("labelSizeSp", s.labelSizeSp)
+            .putBoolean("showLabels", s.showLabels).putBoolean("subgrid", s.subgrid)
+            .putInt("defaultPage", s.defaultPage).putBoolean("showSearchPill", s.showSearchPill)
+            .putBoolean("dockLabels", s.dockLabels)
+            .apply()
+    }
+
+    /** Applies one key from text (debug `set` command, backup import). Unknown keys return null. */
+    fun withValue(s: Settings, key: String, value: String): Settings? = when (key) {
+        "cols" -> s.copy(cols = value.toInt().coerceIn(Settings.MIN_GRID, Settings.MAX_GRID))
+        "rows" -> s.copy(rows = value.toInt().coerceIn(Settings.MIN_GRID, Settings.MAX_GRID))
+        "dockCount" -> s.copy(dockCount = value.toInt().coerceIn(0, 10))
+        "iconScale" -> s.copy(iconScale = value.toFloat().coerceIn(0.6f, 1.3f))
+        "labelSizeSp" -> s.copy(labelSizeSp = value.toFloat().coerceIn(10f, 15f))
+        "showLabels" -> s.copy(showLabels = value.toBoolean())
+        "subgrid" -> s.copy(subgrid = value.toBoolean())
+        "defaultPage" -> s.copy(defaultPage = value.toInt().coerceAtLeast(0))
+        "showSearchPill" -> s.copy(showSearchPill = value.toBoolean())
+        "dockLabels" -> s.copy(dockLabels = value.toBoolean())
+        else -> null
+    }
+
+    private companion object {
+        const val KEY_INITIALIZED = "layoutInitialized"
+    }
+}

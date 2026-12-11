@@ -47,12 +47,12 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 
 ## Phase 02: Workspace grid and persistence
 
-- [ ] T1 `CellRect`, `Occupancy`, `GridMigration`, `AutoPlacer` with tests
-- [ ] T2 `LauncherDb`, DAOs, `IconDb`, `Prefs`, `Settings`
-- [ ] T3 `LauncherModel` load order and diffs; fresh layout
-- [ ] T4 Views read the model and settings; `reportFullyDrawn`
-- [ ] T5 Debug commands (`seed`, `set_grid`, `set`, `clear_layout`)
-- [ ] Acceptance 1 to 5
+- [x] T1 `CellRect`, `Occupancy`, `GridMigration`, `AutoPlacer` with tests
+- [x] T2 `LauncherDb`, DAOs, `IconDb`, `Prefs`, `Settings`
+- [x] T3 `LauncherModel` load order and diffs; fresh layout
+- [x] T4 Views read the model and settings; `reportFullyDrawn`
+- [x] T5 Debug commands (`seed`, `set_grid`, `set`, `clear_layout`)
+- [x] Acceptance 1 to 5
 
 ## Phase 03: Drag-and-drop and edit mode
 
@@ -235,3 +235,46 @@ Decisions and plan changes:
 - PLAN 8 budgets re-based on these numbers.
 - On API 31+ the system relaunches `HomeActivity` once under the lock screen about 15 s after boot (theme overlays);
   same process, so it only costs a rebuild.
+
+### 2026-12-10: phase 02, workspace grid and persistence
+
+Built: `core/grid` (`CellRect`, bitset `Occupancy`, `GridMigration`, `AutoPlacer`), `data/` (`LauncherDb` with
+`items`/`overrides`/`usage`, `ItemDao`, `UsageDao`, `OverrideDao`, `IconDb` with lossless WebP and versions,
+`Prefs` + immutable `Settings`, `UserSerials`), `LauncherModel` rewritten to the PLAN 6.3 load order (prefs, items,
+cached icons of dock and default page, bind, other pages, `LauncherApps`, reconcile), first-run fresh layout (dock
+from the default apps, empty page 0), views reused by item id on every bind, first draw held until the first page
+is bound (600 ms cap), debug commands `seed`, `set_grid`, `set`, `place`, `clear_layout`, `page`, `dump --ez items`.
+
+Tests: JVM 18 (`OccupancyTest`, `GridMigrationTest` incl. 300 random layouts and a round trip, `AutoPlacerTest`,
+`HomeMetricsTest`); instrumented 7 on the emulator (`ItemDaoTest`, `IconDbTest`), all pass.
+
+Acceptance (emulator, debug unless noted):
+1. `seed --ei pages 3` (95 items) survives `am force-stop` and a reboot identically (ids, containers, pages, x, y).
+2. Log order on a cold start: `bindFirst posted` then `loadApps`; `Fully drawn` appears. Found and fixed: the first
+   page repeated apps, so 35 items had 20 distinct icon keys and a set-vs-list size check sent every cold start
+   through the "cold icon cache" path that queries `LauncherApps` first.
+3. `set_grid` 5x6 -> 4x5 -> 5x6: 95 items before and after, no overlap, none out of bounds, no item that fits 4x5
+   moved; 4x5 needs 5 pages and they stay at 5 when going back (items keep their places; no compaction).
+4. An app placed at `x=1` sits half a cell right of one at `x=0` (screenshot).
+5. `pm uninstall --user 0` YouTube removes its icon; `install-existing` returns it to the drawer only.
+
+Measured (staging, 3 seeded pages = 95 icons, `-gpu host`):
+
+| Metric | Phase 02 | Phase 01 |
+|---|---|---|
+| Cold start to first frame = fully drawn | median 296.5 ms (first draw waits for the bind) | 300 / 383 ms |
+| Hot start | 77.5 ms | 74.5 ms |
+| Memory at rest | PSS 23.7 MB, Java heap 1.5 MB | 20.9 MB (1 page) |
+| Page swipes | janky 6.9-7.2%, p95 18-19 ms, p99 19-22 ms (5 runs) | n/a |
+| Drawer open/close | janky 10.2%, p95 18 ms, p99 23 ms | same |
+| Staging APK | 1.42 MB | 1.40 MB |
+
+Decisions and plan changes:
+- One `-All` run showed a page-swipe p99 of 46 ms. Icons other than the dock and first page are now hardware
+  bitmaps (PLAN 6.4 updated); five later runs gave 19-22 ms, but seeded pages repeat the first page's apps, so the
+  change cannot be credited with certainty. Converting the first page too cost +120 ms of cold start on the
+  emulator (gralloc), so the first page stays software.
+- Hardware bitmaps show up as native heap on the emulator (guest gralloc) while software bitmaps' GPU textures do
+  not show at all: emulator PSS favours software bitmaps; real devices do not.
+- Items of installed but not launchable apps (disabled, mid-update) are kept in the database and hidden; only
+  uninstalled packages lose their items.
