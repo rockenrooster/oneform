@@ -1145,7 +1145,9 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             view.item = item
             when (item) {
                 is AppItem -> {
-                    view.bind(item.key, item.title, if (item.restore != 0) null else graph.iconLoader.peek(item.key))
+                    val bitmap = if (item.restore != 0) null else graph.iconLoader.peek(item.key)
+                    view.bind(item.key, item.title, bitmap)
+                    if (bitmap == null && item.restore == 0) requestIcon(item.key)
                     view.pending = item.restore != 0
                     if (item.restore != 0) view.setBaseDescription(getString(R.string.app_not_installed, item.title))
                 }
@@ -1423,9 +1425,23 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
 
     private fun previews(f: FolderItem): List<android.graphics.Bitmap?> = f.children.take(4).map {
         when (it) {
-            is AppItem -> graph.iconLoader.peek(it.key)
+            is AppItem -> graph.iconLoader.peek(it.key).also { b -> if (b == null && it.restore == 0) requestIcon(it.key) }
             is ShortcutItem -> it.icon
             else -> null
+        }
+    }
+
+    /**
+     * An icon home has to draw but that isn't in memory: asked of the model in one batch per frame; [iconsUpdated]
+     * fills the views when they arrive.
+     */
+    private val iconRequests = LinkedHashSet<ComponentKey>()
+
+    private fun requestIcon(key: ComponentKey) {
+        if (!iconRequests.add(key) || iconRequests.size > 1) return
+        dragLayer.post {
+            graph.model.requestIcons(iconRequests.toList())
+            iconRequests.clear()
         }
     }
 
@@ -2058,6 +2074,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             )
             "clear_layout" -> graph.model.debugClearLayout()
             "backup_due" -> graph.model.debugBackupDue()
+            "hide" -> graph.model.debugHide(intent.getStringExtra("pkg") ?: return false, intent.getBooleanExtra("hidden", true))
             "make_folder" -> graph.model.debugFolder(
                 intent.getIntExtra("n", 20), intent.getStringExtra("pkgs")?.split(',')?.map { it.trim() }.orEmpty(),
                 intent.getIntExtra("page", 0), intent.getStringExtra("title") ?: "Many",

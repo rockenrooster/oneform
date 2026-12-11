@@ -338,6 +338,33 @@ class LauncherModel(
         postApps()
     }
 
+    /**
+     * Icons for home items that are not in memory: home asks when it binds an item without one (a layout from an
+     * import or a reset, views rebound after a memory trim). From icons.db, else rendered; then home refreshes.
+     */
+    fun requestIcons(keys: Collection<ComponentKey>) = handler.post { if (loaded) loadIconsNow(keys) }
+
+    /** Model thread. Only load() used to fill the memory cache for home, so an imported layout showed blank icons. */
+    private fun loadIconsNow(keys: Collection<ComponentKey>) {
+        val missing = keys.distinct().filter { icons.peek(it) == null }
+        if (missing.isEmpty()) return
+        val found = icons.preload(missing)
+        var loaded = found.isNotEmpty()
+        val byKey = apps.associateBy { it.key }
+        for (k in missing) if (k !in found) byKey[k]?.let { if (runCatching { icons.loadSync(it) }.isSuccess) loaded = true }
+        // Only when something arrived: an icon that can't be loaded must not make home ask again on every refresh.
+        if (loaded) post { it.iconsUpdated() }
+    }
+
+    private fun homeIconKeys() = items.mapNotNull { (it as? AppItem)?.takeIf { a -> a.restore == 0 }?.key }
+
+    /** Debug: hide or unhide every launcher entry of [pkg] (the icon tests need home apps the drawer doesn't bind). */
+    fun debugHide(pkg: String, hidden: Boolean) = handler.post {
+        if (!loaded) return@post
+        for (a in apps.filter { it.packageName == pkg }) updateOverride(a.key) { it.copy(hidden = hidden) }
+        postApps()
+    }
+
     /** The user's icon for one app: "pack:<package>:<drawable>", "file:<name>", or null for the default. */
     fun setIconOverride(key: ComponentKey, spec: String?) = handler.post {
         if (!loaded) return@post
@@ -1283,6 +1310,7 @@ class LauncherModel(
         createFreshLayout()
         loadItems()
         normalizeFolders()
+        loadIconsNow(homeIconKeys())
         val token = ++undoCounter
         importUndo = token to before
         post { it.bindLayout(visibleLayout(), complete = true) }
@@ -1367,6 +1395,7 @@ class LauncherModel(
         if (iconSizePx(s) != prevSize) icons.sizePx = iconSizePx(s)
         apps = loadApps()
         reconcile()
+        loadIconsNow(homeIconKeys())
         post { it.iconsUpdated() }
         return plan
     }

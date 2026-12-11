@@ -832,3 +832,21 @@ Measured and checked (emulator):
 
 Not done: real backups from Nova Launcher, Lawnchair and Smart Launcher (owner step); a full TalkBack session; the
 `:benchmark` module and a heap-dump analysis (as phase 12); the API 36 image (PLAN 11, question 2).
+
+## 2026-12-11: 1.0.0-rc2, blank icons after importing a layout (owner report)
+
+The owner imported their Smart Launcher home screen on the phone and most icons showed only their labels. Cause: home
+draws icons from the memory cache only; `load()` fills it for every home item at start-up, but an import (and a
+reset) replaced the layout without loading the new items' icons. Icons the drawer had just drawn were in memory, so
+on the emulator, whose drawer binds all 20 apps at once, every test passed; on a phone with many apps the drawer
+binds one screenful and the rest stayed blank until OneForm restarted. The same gap hit views rebound after a memory
+trim (moving an item after `onTrimMemory`).
+
+Fix: the model loads the icons of the whole layout after an import or a reset (`loadIconsNow`), and home asks for any
+icon it binds without one, items and folder previews alike, in one batch per frame (`requestIcons`); home is
+refreshed only when something was loaded, so an icon that can't be loaded doesn't make it ask again.
+
+Reproduced on the emulator by hiding the imported apps from the drawer (new debug hook `hide`) and restarting the
+process before importing: Maps and YouTube without artwork, the folder plate empty. After the fix the same steps
+show every icon, also after a memory trim followed by a grid change; 0 CPU ticks in 20 s at rest afterwards. Updating
+also repairs a phone already showing blank icons (the restart loads them).
