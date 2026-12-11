@@ -1,0 +1,12 @@
+{
+  "pages": 2,
+  "defaultPage": 0,
+  "items": [
+    {"ref": 1, "type": "app", "container": "dock", "page": 0, "x": 0, "y": 0, "w": 2, "h": 2, "rank": 0, "user": "main", "component": "com.android.dialer/.Main", "package": "com.android.dialer", "title": "Phone"},
+    {"ref": 2, "type": "folder", "container": "workspace", "page": 0, "x": 2, "y": 4, "w": 2, "h": 2, "rank": 0, "user": "main", "title": "Work"},
+    {"ref": 3, "type": "app", "container": "folder:2", "rank": 0, "user": "main", "component": "com.example.mail/.Inbox", "title": "Mail"},
+    {"ref": 4, "type": "app", "container": "folder:2", "rank": 1, "user": "main", "component": "com.example.chat/.Main", "title": "Chat"},
+    {"ref": 5, "type": "shortcut", "container": "workspace", "page": 1, "x": 0, "y": 0, "user": "main", "package": "com.android.chrome", "shortcutId": "new-tab", "title": "New tab", "iconFile": "s5.png"},
+    {"ref": 6, "type": "widget", "container": "workspace", "page": 1, "x": 0, "y": 2, "w": 8, "h": 4, "user": "main", "provider": "com.google.android.deskclock/.Clock"}
+  ]
+}

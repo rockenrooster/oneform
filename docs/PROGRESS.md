@@ -18,7 +18,7 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 - [ ] R10 Status-bar actions (before phase 10)
 - [ ] R11 Wallpaper colours and blur (before phase 10)
 - [x] R12 Launcher3 reorder and accessibility drag (before phase 03)
-- [ ] R13 Auto Backup and widget id remapping (before phase 08)
+- [x] R13 Auto Backup and widget id remapping (before phase 08; docs/research/auto-backup.md)
 - [x] R14 Predictive back in a HOME activity (before phase 03)
 - [ ] R15 Launch animation options (before phase 11)
 - [ ] R16 Macrobenchmark and baseline profile for a HOME app (before phase 12)
@@ -99,11 +99,11 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 
 ## Phase 08: Backup (MVP complete)
 
-- [ ] T1 Schema, migrations chain, import plan
-- [ ] T2 Writer, reader, restorer
-- [ ] T3 Automatic backups and undo
-- [ ] T4 File pickers, `.oneform` handler, Auto Backup rules, settings page
-- [ ] Acceptance 1 to 8
+- [x] T1 Schema, migrations chain, import plan
+- [x] T2 Writer, reader, restorer
+- [x] T3 Automatic backups and undo
+- [x] T4 File pickers, `.oneform` handler, Auto Backup rules, settings page
+- [x] Acceptance 1 to 8
 
 ## Phase 09: Icons, packs, overrides, hidden apps
 
@@ -466,3 +466,49 @@ baseline profile is the planned lever.
 Observed: after a reboot with the image launcher as the default, OneForm still resumed as home while the user was
 locked (it is the only direct-boot-aware HOME; boot log `home_resume unlocked=false roleHeld=false`), and the image
 launcher took over after the unlock. Consistent with M1's mechanism (PLAN 5.3).
+
+### 2026-12-11: phase 08, backup, restore, import, export (MVP complete)
+
+Built:
+- `core/backup` (plain Kotlin): `Json` (parser and printer: stable key order, one item per line in arrays),
+  `BackupSchema` (format 1 read and write, typed checks with the key in the message, unknown keys ignored),
+  `Migrations` (chain runner), `ImportPlanner`/`ImportPlan` (what is created, greyed, dropped; DESIGN 11 sentence and
+  details). `Settings.entries()` lists every preference typed.
+- `backup/`: `BackupStore` (ZIP read and write with entry and size limits, automatic backups, newest five kept,
+  messages), `OneFormBackupAgent`, `WidgetsRestoredReceiver`, `ImportActivity` (`.oneform` VIEW handler).
+- Model: snapshot export, import in one transaction (folders first, children re-parented, overrides and preferences
+  replaced, file grid adopted, shortcuts re-pinned), Undo of import and reset (one level, from the snapshot written
+  as the automatic backup), reset layout, automatic backups before import, reset and grid changes (not twice within
+  two minutes) and daily on `onStop` when the content changed, the restore pass after Android Auto Backup, the widget
+  id map. Apps not installed stay greyed (`AppItem.restore`), tap opens the store, normal once installed.
+- Settings > Backup and restore: Export and Import through the system pickers, the automatic backups (restore, share
+  through a FileProvider, delete), Reset layout; root summary "Last backup today 2:31 AM"; result snackbar with
+  Details and Undo. Onboarding step 2 can start from a backup. Auto Backup rules (`oneform.db`, `oneform.xml`,
+  `files/backups/`).
+- Tests: JVM 64 (adds `BackupSchemaTest` with golden files valid / unknown keys / missing grid / bad types,
+  `MigrationsTest`, `ImportPlanTest`, `JsonTest`, `SettingsBackupTest`); instrumented `BackupRoundTripTest`.
+
+Corrections and findings:
+- Installed check uses `LauncherApps.getApplicationInfo` with `FLAG_INSTALLED`: `isPackageEnabled` reported a system
+  app removed for the user as installed, so imported icons were created normal and then deleted by reconcile.
+- R13: during a restore the process runs with the base `Application` class; `BootReceiver`'s cast crashed it and the
+  restore failed ("Unable to create agent"). All receivers now return quietly when the app class is not OneForm's.
+- DESIGN 11 gains the "damaged backup" message and the greyed not-installed app state.
+
+Acceptance (emulator, debug build unless noted):
+1. Export, `clear_layout`, import: 96 items, 0 differences (ids aside); the widget shows "Tap to set up" in its cell
+   and works after the tap.
+2. Export at 5 x 6, `set_grid 4 5`, import: 5 x 6 again, 0 differences.
+3. YouTube and YT Music removed for user 0, import: both greyed in place, "Imported. 2 apps aren't installed, 1
+   widget needs setup."; `pm install-existing` YouTube: its icon turns normal without another import.
+4. A text file, a ZIP without manifest, a manifest with `format: 99`: "This file isn't a OneForm backup." (twice) and
+   "This backup was made by a newer OneForm (format 99)..."; item count unchanged.
+5. Undo after import and after reset: 0 differences to the state before.
+6. `files/backups/` holds five files after more than five automatic backups.
+7. `layout.json` pretty-printed, keys in a fixed order, one item per line (`BackupSchemaTest.layoutIsReadable`).
+8. 5 pages, 155 items: export 21 to 49 ms, import 186 to 300 ms; StrictMode clean (the only violations came from the
+   debug command itself, fixed).
+- System pickers: Export to Downloads, Import from Downloads with the confirmation and "Imported. / Undo". A
+  `.oneform` content URI opened in `ImportActivity`: confirm, import, Done goes home. Onboarding from a backup.
+- Auto Backup round trip with `bmgr` and the local transport (sequence in docs/research/auto-backup.md): layout back,
+  restore flag set and cleared, widget as "Tap to set up". APPWIDGET_HOST_RESTORED not triggerable on the emulator.

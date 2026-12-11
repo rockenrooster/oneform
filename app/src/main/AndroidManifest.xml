@@ -14,7 +14,11 @@
 
     <application
         android:name=".OneFormApp"
-        android:allowBackup="false"
+        android:allowBackup="true"
+        android:backupAgent=".backup.OneFormBackupAgent"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:fullBackupOnly="true"
         android:directBootAware="${directBootAware}"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
@@ -74,6 +78,54 @@
             android:noHistory="false"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- A .oneform file opened from a file manager or a download (PLAN 08 T4): import confirmation. -->
+        <activity
+            android:name=".backup.ImportActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity="dev.oneform.launcher.settings"
+            android:theme="@style/Theme.OneForm.Settings">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.oneform" />
+                <data android:pathPattern=".*\\..*\\.oneform" />
+                <data android:pathPattern=".*\\..*\\..*\\.oneform" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/vnd.oneform.backup" />
+            </intent-filter>
+        </activity>
+
+        <!-- Widget ids after a device restore (R13). Only the system holds BIND_APPWIDGET. -->
+        <receiver
+            android:name=".backup.WidgetsRestoredReceiver"
+            android:exported="true"
+            android:permission="android.permission.BIND_APPWIDGET">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_HOST_RESTORED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Sharing automatic backups and exports. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.backups"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/backup_paths" />
+        </provider>
 
         <!-- requestPinShortcut from other apps (phase 04, R6): accepted at once, placed automatically. -->
         <activity

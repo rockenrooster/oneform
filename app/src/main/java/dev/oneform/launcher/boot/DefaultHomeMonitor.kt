@@ -63,11 +63,11 @@ object DefaultHomeMonitor {
 
     /** Any thread; cheap (one binder call, one prefs read). [reason] goes to the boot log. */
     fun check(context: Context, reason: String) {
-        val app = context.applicationContext
+        val app = context.applicationContext as? OneFormApp ?: return   // restricted restore process (R13)
         val prefs = DpPrefs(app)
         val d = WatchdogRules.decide(prefs.wasHomeRole, isHome(app), prefs.watchdog)
         if (d.wasHeldAfter != prefs.wasHomeRole) prefs.wasHomeRole = d.wasHeldAfter
-        val log = (app as OneFormApp).graph.bootLog
+        val log = app.graph.bootLog
         if (d.log) log.event(if (d.wasHeldAfter) "watchdog_home_gained:$reason" else "watchdog_home_lost:$reason")
         if (d.notify) notifyLost(app)
     }
@@ -77,7 +77,7 @@ object DefaultHomeMonitor {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            (context as OneFormApp).graph.bootLog.event("watchdog_no_notification_permission")
+            (context.applicationContext as? OneFormApp)?.graph?.bootLog?.event("watchdog_no_notification_permission")
             return
         }
         nm.createNotificationChannel(

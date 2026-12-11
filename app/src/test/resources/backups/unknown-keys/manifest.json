@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "future": {"anything": [1, 2, 3]},
+  "grid": {"cols": 5, "rows": 6, "dock": 5, "depth": 3},
+  "created": "2026-12-11T10:00:00Z"
+}

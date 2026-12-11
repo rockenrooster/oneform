@@ -68,6 +68,9 @@ class LauncherModel(
     private var launchable: Set<ComponentKey> = emptySet()
     private var loaded = false
     private var widgetIdsCleaned = false
+    /** This load follows an Android restore of the database (R13). */
+    private var restoreThisLoad = false
+    private val backups by lazy { dev.oneform.launcher.backup.BackupStore(context) }
     private val refreshTask = Runnable { refreshApps() }
 
     /** The last settings snapshot, readable from any thread. */
@@ -124,6 +127,7 @@ class LauncherModel(
             createFreshLayout()
         }
 
+        restoreThisLoad = prefs.restorePending
         Trace.beginSection("of.loadItems")
         loadItems()
         Trace.endSection()
@@ -154,6 +158,10 @@ class LauncherModel(
         Log.d(TAG, "loadApps: ${apps.size} apps")
         reconcile()
         loaded = true
+        if (restoreThisLoad) {
+            restoreThisLoad = false
+            prefs.restorePending = false
+        }
         repo().listen({ scheduleRefresh() }, { pkg, user -> handler.post { refreshShortcuts(pkg, user) } })
     }
 
@@ -216,7 +224,7 @@ class LauncherModel(
             val cn = row.component?.let { ComponentName.unflattenFromString(it) }
             val user = serials.user(row.user)
             if (cn == null || user == null) null
-            else AppItem(row.id, row.container, row.page, row.x, row.y, row.w, row.h, ComponentKey(cn, user), row.title ?: cn.packageName, row.rank)
+            else AppItem(row.id, row.container, row.page, row.x, row.y, row.w, row.h, ComponentKey(cn, user), row.title ?: cn.packageName, row.rank, row.restore)
         }
         ItemRow.TYPE_SHORTCUT -> {
             val user = serials.user(row.user)
@@ -278,7 +286,19 @@ class LauncherModel(
         launchable = byKey.keys
 
         var layoutChanged = false
-        val gone = items.filter { it is AppItem && it.key.packageName !in installed }
+        val restoring = restoreThisLoad
+        if (restoring) layoutChanged = restorePass(installed) or layoutChanged
+        // Imported or restored apps that aren't installed stay, greyed (DESIGN 11); once installed they are normal.
+        for (i in items.indices) {
+            val a = items[i] as? AppItem ?: continue
+            if (a.restore == 0 || a.key.packageName !in installed) continue
+            val entry = byKey[a.key] ?: apps.firstOrNull { it.packageName == a.key.packageName && it.key.user == a.key.user } ?: continue
+            val row = itemDao.loadAll().first { it.id == a.id }
+            itemDao.update(row.copy(restore = 0, component = entry.key.component.flattenToString()))
+            items[i] = a.copy(key = entry.key, restore = 0)
+            layoutChanged = true
+        }
+        val gone = items.filter { it is AppItem && it.restore == 0 && it.key.packageName !in installed }
         if (gone.isNotEmpty()) {
             itemDao.delete(gone.map { it.id })
             items.removeAll(gone.toSet())
@@ -300,7 +320,7 @@ class LauncherModel(
                 layoutChanged = true
             }
         }
-        if (!widgetIdsCleaned) {
+        if (!widgetIdsCleaned && !restoring) {
             widgetIdsCleaned = true
             // Ids the host holds that no item references (a crash mid-flow, removed widgets) are freed once per load.
             val used = items.filterIsInstance<WidgetItem>().map { it.appWidgetId }.toSet()
@@ -349,7 +369,7 @@ class LauncherModel(
         if (iconsChanged) post { it.iconsUpdated() }
     }
 
-    private fun visible(it: ItemInfo) = it !is AppItem || launchable.isEmpty() || it.key in launchable
+    private fun visible(it: ItemInfo) = it !is AppItem || it.restore != 0 || launchable.isEmpty() || it.key in launchable
 
     /** Top-level items with each folder's children (visible ones, by rank) attached. */
     private fun visibleLayout(): HomeLayout {
@@ -428,7 +448,10 @@ class LauncherModel(
     private fun applySettings(next: Settings) {
         val prev = settings
         if (next == prev) return
-        if (next.cols != prev.cols || next.rows != prev.rows) migrateGrid(next)
+        if (next.cols != prev.cols || next.rows != prev.rows) {
+            autoBackupForGrid()   // PLAN 08 T3: before an applied grid change
+            migrateGrid(next)
+        }
         settings = next
         currentSettings = next
         prefs.save(next)
@@ -896,7 +919,294 @@ class LauncherModel(
         return out
     }
 
+
+    // ---- backup (phase 08) --------------------------------------------------------------------------------------
+
+    private fun userName(serial: Long): String =
+        if (serials.user(serial) == android.os.Process.myUserHandle()) dev.oneform.launcher.core.backup.BackupItem.USER_MAIN else "work"
+
+    private fun userFor(name: String): android.os.UserHandle? = when (name) {
+        dev.oneform.launcher.core.backup.BackupItem.USER_MAIN -> android.os.Process.myUserHandle()
+        "work" -> context.getSystemService(android.os.UserManager::class.java).userProfiles.firstOrNull { it != android.os.Process.myUserHandle() }
+        else -> null   // private space: phase 10
+    }
+
+    /** The whole setup as a [Backup] (model thread). */
+    private fun buildBackup(): dev.oneform.launcher.core.backup.Backup {
+        val bk = dev.oneform.launcher.core.backup.BackupItem
+        val rows = itemDao.loadAll()
+        val iconFiles = LinkedHashMap<String, ByteArray>()
+        val items = rows.mapNotNull { r ->
+            val type = when (r.type) {
+                ItemRow.TYPE_APP -> bk.APP
+                ItemRow.TYPE_SHORTCUT -> bk.SHORTCUT
+                ItemRow.TYPE_FOLDER -> bk.FOLDER
+                ItemRow.TYPE_WIDGET -> bk.WIDGET
+                else -> return@mapNotNull null
+            }
+            val iconFile = if (r.type == ItemRow.TYPE_SHORTCUT && r.icon != null) {
+                val png = IconDb.decode(r.icon)?.let { b ->
+                    java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+                }
+                png?.let { "s${r.id}.png".also { n -> iconFiles[n] = png } }
+            } else null
+            dev.oneform.launcher.core.backup.BackupItem(
+                ref = r.id, type = type,
+                container = when (r.container) {
+                    ItemInfo.CONTAINER_WORKSPACE -> bk.WORKSPACE
+                    ItemInfo.CONTAINER_DOCK -> bk.DOCK
+                    else -> "folder:${r.container}"
+                },
+                page = r.page, x = r.x, y = r.y, w = r.w, h = r.h, rank = r.rank, user = userName(r.user),
+                component = if (r.type == ItemRow.TYPE_APP) r.component else null,
+                packageName = r.packageName, shortcutId = r.shortcutId, title = r.title, iconFile = iconFile,
+                provider = if (r.type == ItemRow.TYPE_WIDGET) r.component else null, options = r.options,
+            )
+        }
+        val dm = context.resources.displayMetrics
+        val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+        val manifest = dev.oneform.launcher.core.backup.BackupManifest(
+            appVersion = version?.versionName ?: "", appCode = version?.longVersionCode ?: 0,
+            created = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US).format(java.util.Date()),
+            device = dev.oneform.launcher.core.backup.Json.obj(
+                "model" to "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}", "sdk" to android.os.Build.VERSION.SDK_INT,
+                "density" to dm.density, "widthDp" to (dm.widthPixels / dm.density).roundToInt(), "heightDp" to (dm.heightPixels / dm.density).roundToInt(),
+            ),
+            cols = settings.cols, rows = settings.rows, dock = settings.dockCount,
+        )
+        val overrides = overrideDao.loadAll().map { (k, o) ->
+            dev.oneform.launcher.core.backup.BackupOverride(k.first, userName(k.second), o.label, o.icon, o.hidden)
+        }
+        return dev.oneform.launcher.core.backup.Backup(
+            manifest, pages = pageCount, defaultPage = settings.defaultPage, items = items,
+            settings = settings.entries().map { (k, v) -> k to dev.oneform.launcher.core.backup.Json.of(v) },
+            overrides = overrides, icons = iconFiles,
+        )
+    }
+
+    private fun contentHash(b: dev.oneform.launcher.core.backup.Backup) = (b.items to b.settings to b.overrides).hashCode()
+
+    /** Writes an automatic backup now (model thread). Returns the snapshot it wrote. */
+    private fun autoBackup(reason: String): dev.oneform.launcher.core.backup.Backup? {
+        val b = buildBackup()
+        return runCatching {
+            backups.writeAuto(b, reason)
+            prefs.lastAutoBackup = System.currentTimeMillis()
+            prefs.lastAutoHash = contentHash(b)
+            b
+        }.onFailure { Log.w(TAG, "automatic backup failed", it) }.getOrNull()
+    }
+
+    /** Export: the snapshot is taken here; [onResult] runs on the model thread, the caller writes the file elsewhere. */
+    fun exportBackup(onResult: (dev.oneform.launcher.core.backup.Backup) -> Unit) = handler.post {
+        if (!loaded) load()
+        onResult(buildBackup())
+    }
+
+    /** Daily automatic backup when the layout changed (HomeActivity.onStop; no scheduler, PLAN 08 T3). */
+    fun autoBackupIfDue() = handler.post {
+        if (!loaded) return@post
+        if (System.currentTimeMillis() - prefs.lastAutoBackup < DAY_MS) return@post
+        val b = buildBackup()
+        if (contentHash(b) == prefs.lastAutoHash) return@post
+        runCatching {
+            backups.writeAuto(b, "daily")
+            prefs.lastAutoBackup = System.currentTimeMillis()
+            prefs.lastAutoHash = contentHash(b)
+        }
+    }
+
+    /** Before an applied grid change; not again within two minutes (a stepper tapped several times). */
+    private fun autoBackupForGrid() {
+        val newest = backups.list().firstOrNull()
+        if (newest != null && newest.reason == "grid" && System.currentTimeMillis() - newest.time < 2 * 60_000L) return
+        autoBackup("grid")
+    }
+
+    /** The state an import or reset replaced, for its Undo (one level). */
+    private var importUndo: Pair<Long, dev.oneform.launcher.core.backup.Backup>? = null
+
+    /**
+     * Replaces items, overrides and preferences with [b] in one transaction, after an automatic backup of the current
+     * state. [onDone] (main thread) gets the plan, for the result summary, and the Undo token; or the error.
+     */
+    fun importBackup(
+        b: dev.oneform.launcher.core.backup.Backup,
+        backupFirst: Boolean = true,
+        onDone: (dev.oneform.launcher.core.backup.ImportPlan?, Long, Throwable?) -> Unit,
+    ) = handler.post {
+        if (!loaded) load()
+        val result = runCatching {
+            val before = if (backupFirst) autoBackup("import") ?: buildBackup() else buildBackup()
+            val plan = applyBackup(b)
+            val token = ++undoCounter
+            importUndo = token to before
+            plan to token
+        }
+        main.post { onDone(result.getOrNull()?.first, result.getOrNull()?.second ?: 0L, result.exceptionOrNull()) }
+    }
+
+    /** Undo of the last import or reset: the state before it comes back exactly. */
+    fun undoImport(token: Long) = handler.post {
+        val u = importUndo?.takeIf { it.first == token } ?: return@post
+        importUndo = null
+        runCatching { applyBackup(u.second) }.onFailure { Log.w(TAG, "undo of import failed", it) }
+    }
+
+    /** Settings > Backup > Reset layout: automatic backup, then the starting layout (DESIGN 12). */
+    fun resetLayout(onDone: (Long) -> Unit) = handler.post {
+        if (!loaded) load()
+        val before = autoBackup("reset") ?: buildBackup()
+        itemDao.deleteAll()
+        createFreshLayout()
+        loadItems()
+        normalizeFolders()
+        val token = ++undoCounter
+        importUndo = token to before
+        post { it.bindLayout(visibleLayout(), complete = true) }
+        main.post { onDone(token) }
+    }
+
+    private fun applyBackup(b: dev.oneform.launcher.core.backup.Backup): dev.oneform.launcher.core.backup.ImportPlan {
+        val bk = dev.oneform.launcher.core.backup.BackupItem
+        val launcherApps = context.getSystemService(android.content.pm.LauncherApps::class.java)
+        val env = object : dev.oneform.launcher.core.backup.ImportPlan.Env {
+            override fun hasUser(user: String) = userFor(user) != null
+            // As reconcile sees it: installed for that user (a system app removed for the user is not).
+            override fun isInstalled(packageName: String, user: String) = runCatching {
+                val ai = launcherApps.getApplicationInfo(packageName, 0, userFor(user)!!)
+                ai != null && ai.flags and android.content.pm.ApplicationInfo.FLAG_INSTALLED != 0
+            }.getOrDefault(false)
+            override fun shortcutExists(packageName: String, shortcutId: String, user: String) =
+                shortcuts().find(packageName, listOf(shortcutId), userFor(user)!!).any { it.isEnabled }
+        }
+        val plan = dev.oneform.launcher.core.backup.ImportPlanner.plan(b, env)
+
+        // Preferences: the file's values over defaults; its grid and default page win.
+        var s = Settings()
+        for ((k, v) in b.settings) Prefs.applyValue(s, k, jsonText(v))?.let { s = it }
+        s = s.copy(
+            cols = b.manifest.cols.coerceIn(Settings.MIN_GRID, Settings.MAX_GRID),
+            rows = b.manifest.rows.coerceIn(Settings.MIN_GRID, Settings.MAX_GRID),
+            dockCount = b.manifest.dock.coerceIn(0, 10),
+            defaultPage = b.defaultPage.coerceIn(0, b.pages - 1),
+        )
+
+        itemDao.inTransaction {
+            itemDao.deleteAll()
+            val folderIds = HashMap<Long, Long>()
+            fun row(i: dev.oneform.launcher.core.backup.BackupItem, restore: Int, container: Int): ItemRow {
+                val serial = serials.serial(userFor(i.user)!!)
+                return when (i.type) {
+                    bk.APP -> ItemRow(type = ItemRow.TYPE_APP, container = container, page = i.page, x = i.x, y = i.y, w = i.w, h = i.h,
+                        rank = i.rank, user = serial, component = i.component, packageName = i.packageName ?: i.component!!.substringBefore('/'),
+                        title = i.title, restore = restore)
+                    bk.SHORTCUT -> ItemRow(type = ItemRow.TYPE_SHORTCUT, container = container, page = i.page, x = i.x, y = i.y,
+                        w = i.w, h = i.h, rank = i.rank, user = serial, packageName = i.packageName, shortcutId = i.shortcutId,
+                        title = i.title, icon = i.iconFile?.let { b.icons[it] }?.let { png ->
+                            android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size)?.let { IconDb.encode(it) }
+                        })
+                    bk.FOLDER -> ItemRow(type = ItemRow.TYPE_FOLDER, container = container, page = i.page, x = i.x, y = i.y, w = i.w, h = i.h,
+                        title = i.title)
+                    else -> ItemRow(type = ItemRow.TYPE_WIDGET, container = container, page = i.page, x = i.x, y = i.y, w = i.w, h = i.h,
+                        user = serial, component = i.provider, packageName = i.provider!!.substringBefore('/'), widgetId = -1,
+                        restore = restore, options = i.options)
+                }
+            }
+            fun top(i: dev.oneform.launcher.core.backup.BackupItem) = if (i.container == bk.DOCK) ItemInfo.CONTAINER_DOCK else ItemInfo.CONTAINER_WORKSPACE
+            for ((i, r) in plan.items) if (i.type == bk.FOLDER) folderIds[i.ref] = itemDao.insert(row(i, r, top(i)))
+            for ((i, r) in plan.items) if (i.type != bk.FOLDER) {
+                val container = i.folderRef?.let { folderIds[it]?.toInt() } ?: top(i)
+                itemDao.insert(row(i, r, container))
+            }
+            for ((k, _) in overrideDao.loadAll()) overrideDao.delete(k.first, k.second)
+            for (o in b.overrides) {
+                val user = userFor(o.user) ?: continue
+                overrideDao.put(o.component, serials.serial(user), OverrideDao.Override(o.label, o.icon, o.hidden))
+            }
+        }
+        prefs.layoutInitialized = true
+
+        val prevSize = iconSizePx(settings)
+        settings = s
+        currentSettings = s
+        prefs.save(s)
+        post { it.bindSettings(s) }
+        main.post { settingsListeners.forEach { l -> l(s) } }
+        labelOverrides = overrideDao.loadAll().mapNotNull { (k, o) -> o.label?.let { k to it } }.toMap()
+        loadItems()
+        normalizeFolders()
+        for ((pkg, user) in items.filterIsInstance<ShortcutItem>().map { it.packageName to it.user }.distinct()) updatePins(pkg, user)
+        if (iconSizePx(s) != prevSize) icons.sizePx = iconSizePx(s)
+        apps = loadApps()
+        reconcile()
+        post { it.iconsUpdated() }
+        return plan
+    }
+
+    private fun jsonText(v: dev.oneform.launcher.core.backup.Json): String = when (v) {
+        is dev.oneform.launcher.core.backup.Json.Str -> v.value
+        is dev.oneform.launcher.core.backup.Json.Bool -> v.value.toString()
+        is dev.oneform.launcher.core.backup.Json.Num ->
+            if (v.value == Math.rint(v.value) && kotlin.math.abs(v.value) < 1e9) v.value.toLong().toString() else v.value.toString()
+        else -> ""
+    }
+
+    /**
+     * After Android restored the database (R13): widget ids the host no longer holds need setup (their old ids are
+     * kept until APPWIDGET_HOST_RESTORED maps them), apps not installed yet stay greyed, shortcuts are pinned again.
+     */
+    private fun restorePass(installed: Map<String, Long>): Boolean {
+        var changed = applyWidgetIdMapNow()
+        val held = runCatching { widgetHost().appWidgetIds.toSet() }.getOrDefault(emptySet())
+        for (i in items.indices) {
+            when (val it = items[i]) {
+                is WidgetItem -> if (it.appWidgetId !in held && it.restore and WidgetItem.RESTORE_BIND == 0) {
+                    itemDao.update(itemDao.loadAll().first { r -> r.id == it.id }.copy(restore = it.restore or WidgetItem.RESTORE_BIND))
+                    items[i] = it.copy(restore = it.restore or WidgetItem.RESTORE_BIND)
+                    changed = true
+                }
+                is AppItem -> if (it.restore == 0 && it.key.packageName !in installed) {
+                    itemDao.update(itemDao.loadAll().first { r -> r.id == it.id }.copy(restore = AppItem.RESTORE_PENDING))
+                    items[i] = it.copy(restore = AppItem.RESTORE_PENDING)
+                    changed = true
+                }
+                else -> Unit
+            }
+        }
+        for ((pkg, user) in items.filterIsInstance<ShortcutItem>().map { it.packageName to it.user }.distinct()) updatePins(pkg, user)
+        return changed
+    }
+
+    /** APPWIDGET_HOST_RESTORED arrived (R13): the stored map is applied now, or at the next load. */
+    fun applyWidgetIdMap() = handler.post {
+        if (!loaded) return@post
+        if (applyWidgetIdMapNow()) post { it.bindLayout(visibleLayout(), complete = true) }
+    }
+
+    private fun applyWidgetIdMapNow(): Boolean {
+        val map = prefs.widgetIdMap.split(',').mapNotNull { p ->
+            val (a, b) = p.split(':').takeIf { it.size == 2 } ?: return@mapNotNull null
+            (a.toIntOrNull() ?: return@mapNotNull null) to (b.toIntOrNull() ?: return@mapNotNull null)
+        }.toMap()
+        if (map.isEmpty()) return false
+        prefs.widgetIdMap = ""
+        var changed = false
+        val manager = android.appwidget.AppWidgetManager.getInstance(context)
+        for (i in items.indices) {
+            val w = items[i] as? WidgetItem ?: continue
+            val next = map[w.appWidgetId] ?: continue
+            val bound = manager.getAppWidgetInfo(next) != null
+            val restore = if (bound) w.restore and WidgetItem.RESTORE_BIND.inv() and WidgetItem.RESTORE_CONFIGURE.inv() else w.restore
+            itemDao.update(itemDao.loadAll().first { it.id == w.id }.copy(widgetId = next, restore = restore))
+            items[i] = w.copy(appWidgetId = next, restore = restore)
+            changed = true
+        }
+        return changed
+    }
+
     private companion object {
         const val TAG = "OFModel"
+        const val DAY_MS = 24 * 60 * 60 * 1000L
     }
 }

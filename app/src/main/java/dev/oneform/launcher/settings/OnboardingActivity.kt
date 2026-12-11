@@ -104,6 +104,7 @@ private fun Onboarding(graph: AppGraph, finish: (removeTask: Boolean) -> Unit) {
         }
     }
     BackHandler(enabled = step > 0) { step-- }
+    var importSummary by rememberSaveable { mutableStateOf<String?>(null) }
 
     AnimatedContent(step, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) }, label = "onboarding") { st ->
         when (st) {
@@ -115,8 +116,11 @@ private fun Onboarding(graph: AppGraph, finish: (removeTask: Boolean) -> Unit) {
                     finish(false)
                 },
             )
-            1 -> StartWith { step = 2 }
-            else -> Optional(graph, if (isHome) "Done" else "Set as home app") {
+            1 -> StartWith(graph) { summary ->
+                importSummary = summary
+                step = 2
+            }
+            else -> Optional(graph, if (isHome) "Done" else "Set as home app", importSummary) {
                 scope.launch(Dispatchers.IO) {
                     if (graph.dpPrefs.homeHint == 0) graph.dpPrefs.homeHint = 1
                     withContext(Dispatchers.Main) {
@@ -207,11 +211,40 @@ private fun Card(modifier: Modifier = Modifier, outlined: Boolean = false, conte
 }
 
 @Composable
-private fun StartWith(onContinue: () -> Unit) {
+private fun StartWith(graph: AppGraph, onContinue: (importSummary: String?) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var choice by rememberSaveable { mutableIntStateOf(0) }
-    StepPage("Start with", "You can change everything later.", 1, "Continue", onContinue) {
+    var backup by remember { mutableStateOf<dev.oneform.launcher.core.backup.Backup?>(null) }
+    var note by remember { mutableStateOf("Choose a .oneform file") }
+    var busy by remember { mutableStateOf(false) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            readBackup(context, graph, uri).fold({
+                backup = it
+                choice = 1
+                val device = (it.manifest.device.fields["model"] as? dev.oneform.launcher.core.backup.Json.Str)?.value
+                note = listOfNotNull(device?.let { d -> "From $d" }, it.manifest.created.take(10).takeIf { c -> c.isNotEmpty() }, "${it.items.size} items")
+                    .joinToString(", ")
+            }, { e -> note = dev.oneform.launcher.backup.BackupStore.message(e) })
+        }
+    }
+    StepPage("Start with", "You can change everything later.", 1, if (busy) "Importing" else "Continue", {
+        val b = backup
+        if (choice == 1 && b != null && !busy) {
+            busy = true
+            scope.launch {
+                val summary = runCatching { graph.importBackup(b).first.summary() }.getOrElse { "Import failed. Started fresh." }
+                busy = false
+                onContinue(summary)
+            }
+        } else if (!busy) onContinue(null)
+    }) {
         Option("A fresh layout", "Phone, messages, browser and camera in the dock; every app in the drawer.", choice == 0, true) { choice = 0 }
-        Option("A OneForm backup", "Available in a later version", choice == 1, false) { choice = 1 }
+        Option("A OneForm backup", note, choice == 1, true) {
+            if (backup == null) pick.launch(arrayOf("*/*")) else choice = 1
+        }
     }
 }
 
@@ -233,7 +266,7 @@ private fun Option(title: String, text: String, selected: Boolean, enabled: Bool
 }
 
 @Composable
-private fun Optional(graph: AppGraph, button: String, onDone: () -> Unit) {
+private fun Optional(graph: AppGraph, button: String, importSummary: String?, onDone: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by produceState<Pair<Boolean, Boolean>?>(null) {
@@ -241,7 +274,7 @@ private fun Optional(graph: AppGraph, button: String, onDone: () -> Unit) {
     }
     var watchdog by remember { mutableStateOf<Boolean?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    StepPage("Optional", "You can change these later in Settings.", 2, button, onDone) {
+    StepPage("Optional", listOfNotNull(importSummary, "You can change these later in Settings.").joinToString(" "), 2, button, onDone) {
         Card(Modifier.alpha(0.38f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Notification dots", style = MaterialTheme.typography.titleMedium, color = Colors.onSurface, modifier = Modifier.weight(1f))

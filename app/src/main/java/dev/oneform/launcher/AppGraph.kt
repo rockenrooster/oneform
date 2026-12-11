@@ -55,6 +55,12 @@ class AppGraph(val app: Context) {
 
     val dpPrefs by lazy { dev.oneform.launcher.boot.DpPrefs(app) }
 
+    /** File reading and writing for backups (never the main thread, never the model thread's queue). */
+    val backupExecutor: java.util.concurrent.ExecutorService by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "of-backup").apply { isDaemon = true } }
+    }
+    val backupStore by lazy { dev.oneform.launcher.backup.BackupStore(app) }
+
     /** The live home activity, for the debug receiver. */
     @Volatile var home: WeakReference<HomeActivity>? = null
 }

@@ -370,6 +370,8 @@ The wording of the notes is revised after R4 and the owner's 12R check (PLAN sec
 | Search without matches | Section 8 |
 | Import: wrong file | "This file isn't a OneForm backup." |
 | Import: newer format | "This backup was made by a newer OneForm (format 3). Update OneForm to import it." |
+| Import: damaged file (valid manifest, broken content) | "This backup is damaged and can't be imported." (phase 08) |
+| App in an imported or restored layout not installed | Greyed icon (no progress ring until phase 10); tap opens its store entry; normal once installed |
 | Import: partial | "Imported. 2 apps aren't installed, 1 widget needs setup." with "Details" |
 | Icon pack removed | System icons return; snackbar "Icon pack removed. Using system icons." |
 | Default home lost (watchdog on) | Notification "OneForm is no longer your home app. Tap to fix." |

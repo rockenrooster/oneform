@@ -75,6 +75,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     private var fullyDrawnReported = false
     private var keepPage = -1
     private var started = false
+    private var lastImportToken = 0L
     private val handoffAvailable = HashMap<Boolean, Boolean>()
 
     /** The search hand-off rows (DESIGN 8): OneForm has no network access, so the text goes to other apps. */
@@ -820,7 +821,11 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         if (view.item != item) {
             view.item = item
             when (item) {
-                is AppItem -> view.bind(item.key, item.title, graph.iconLoader.peek(item.key))
+                is AppItem -> {
+                    view.bind(item.key, item.title, if (item.restore != 0) null else graph.iconLoader.peek(item.key))
+                    view.pending = item.restore != 0
+                    if (item.restore != 0) view.contentDescription = getString(R.string.app_not_installed, item.title)
+                }
                 is ShortcutItem -> view.bind(null, item.title, item.icon)
                 is FolderItem -> {
                     view.bindFolder(folderLabel(item), previews(item))
@@ -1009,7 +1014,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             return
         }
         when (val item = icon.item) {
-            is AppItem -> launch(item.key, icon)
+            is AppItem -> if (item.restore != 0) openStore(item.key.packageName) else launch(item.key, icon)
             is ShortcutItem -> launchShortcut(item.packageName, item.shortcutId, item.user, icon)
             is FolderItem -> {
                 v.popup.dismiss(animate = false)
@@ -1018,6 +1023,13 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             }
             else -> Unit
         }
+    }
+
+    /** An app that isn't installed yet (DESIGN 11): its store entry, or the web page when no store app resolves. */
+    private fun openStore(pkg: String) {
+        val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { startActivity(market) }.recoverCatching { startActivity(web) }
     }
 
     private fun launchShortcut(pkg: String, id: String, user: android.os.UserHandle, view: View) {
@@ -1310,6 +1322,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     override fun onStop() {
         super.onStop()
         started = false
+        if (views?.bound == true) graph.model.autoBackupIfDue()   // PLAN 08 T3: daily, when the layout changed
         if (widgetsListening) runCatching { graph.widgetHost.stopListening() }
         widgetsListening = false
     }
@@ -1431,6 +1444,33 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 }
             }
             "measure_frames" -> measureFrames(intent.getLongExtra("ms", 10_000))
+            "export" -> {
+                val path = intent.getStringExtra("path")
+                val t0 = android.os.SystemClock.elapsedRealtime()
+                graph.model.exportBackup { b ->
+                    val t1 = android.os.SystemClock.elapsedRealtime()
+                    graph.backupExecutor.execute {
+                        val file = java.io.File(path ?: java.io.File(cacheDir, "export.oneform").path)
+                        val r = runCatching { file.outputStream().use { dev.oneform.launcher.backup.BackupStore(this).write(b, it) } }
+                        Log.i(TAG, "export ${file.path}: ${r.exceptionOrNull() ?: "ok"} items=${b.items.size} snapshot=${t1 - t0} ms total=${android.os.SystemClock.elapsedRealtime() - t0} ms")
+                    }
+                }
+            }
+            "import" -> {
+                val path = intent.getStringExtra("path")
+                val t0 = android.os.SystemClock.elapsedRealtime()
+                graph.backupExecutor.execute {
+                    val file = java.io.File(path ?: java.io.File(cacheDir, "export.oneform").path)
+                    val b = runCatching { dev.oneform.launcher.backup.BackupStore(this).read(file) }
+                    b.exceptionOrNull()?.let { Log.i(TAG, "import ${file.path}: ${dev.oneform.launcher.backup.BackupStore.message(it)} (${it.message})"); return@execute }
+                    graph.model.importBackup(b.getOrThrow()) { plan, token, err ->
+                        lastImportToken = token
+                        Log.i(TAG, "import ${file.path}: ${err ?: plan?.summary()} token=$token total=${android.os.SystemClock.elapsedRealtime() - t0} ms")
+                    }
+                }
+            }
+            "undo_import" -> graph.model.undoImport(lastImportToken)
+            "reset_layout" -> graph.model.resetLayout { lastImportToken = it }
             "place" -> graph.model.debugPlace(
                 intent.getStringExtra("pkg") ?: return false, intent.getIntExtra("page", 0),
                 intent.getIntExtra("x", 0), intent.getIntExtra("y", 0),

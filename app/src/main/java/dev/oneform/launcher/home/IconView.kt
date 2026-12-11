@@ -64,6 +64,19 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
     private var mutedColor = 0
     private var labelLayout: android.text.StaticLayout? = null
 
+    /**
+     * An app that isn't installed yet (imported or restored, DESIGN 11): the icon greyed at 45%, or a grey disc with
+     * the initial when there is no icon at all.
+     */
+    var pending = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    private val greyFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) })
+
     /** Label backing on the wallpaper (DESIGN 2.6): "shadow", "pill" or "none". */
     var labelBacking = "shadow"
         set(value) {
@@ -208,13 +221,28 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
             val s = 1f - (1f - Motion.PRESS_SCALE) * pressProgress
             val save = canvas.save()
             canvas.scale(s, s, iconRect.centerX(), iconRect.centerY())
-            iconPaint.colorFilter = if (pressProgress > 0f) {
-                PorterDuffColorFilter(
+            iconPaint.colorFilter = when {
+                pending -> greyFilter
+                pressProgress > 0f -> PorterDuffColorFilter(
                     Color.argb((Motion.PRESS_DARKEN * 255 * pressProgress).toInt(), 0, 0, 0), PorterDuff.Mode.SRC_ATOP,
                 )
-            } else null
+                else -> null
+            }
+            iconPaint.alpha = if (pending) 115 else 255
             drawIconInto(canvas, iconRect)
             canvas.restoreToCount(save)
+        } else if (pending) {
+            fillPaint.color = Color.argb(150, 128, 128, 128)
+            canvas.drawCircle(iconRect.centerX(), iconRect.centerY(), iconRect.width() / 2f, fillPaint)
+            val initial = label.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"
+            val oldSize = labelPaint.textSize
+            val oldColor = labelPaint.color
+            labelPaint.textSize = iconRect.width() * 0.42f
+            labelPaint.color = Color.WHITE
+            val fm = labelPaint.fontMetrics
+            canvas.drawText(initial, iconRect.centerX(), iconRect.centerY() - (fm.ascent + fm.descent) / 2f, labelPaint)
+            labelPaint.textSize = oldSize
+            labelPaint.color = oldColor
         }
 
         val marks = emphasis

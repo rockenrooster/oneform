@@ -41,6 +41,21 @@ data class Settings(
     /** Snapping step in units: half cells with subgrid positioning, whole cells without. */
     val step: Int get() = if (subgrid) 1 else 2
 
+    /**
+     * Every preference in a stable order with its typed value (`settings.json`, PLAN 08). Each key is one that
+     * [Prefs.applyValue] reads back; `SettingsBackupTest` checks the round trip.
+     */
+    fun entries(): List<Pair<String, Any>> = listOf(
+        "cols" to cols, "rows" to rows, "dockCount" to dockCount, "subgrid" to subgrid, "defaultPage" to defaultPage,
+        "pageIndicator" to pageIndicator, "wallpaperScroll" to wallpaperScroll,
+        "iconScale" to iconScale, "drawerIconScale" to drawerIconScale, "showLabels" to showLabels,
+        "labelSizeSp" to labelSizeSp, "labelColor" to labelColor, "labelBacking" to labelBacking,
+        "dockLabels" to dockLabels, "showSearchPill" to showSearchPill,
+        "drawerColumns" to drawerColumns, "drawerSort" to drawerSort, "frequentRow" to frequentRow,
+        "drawerKeyboard" to drawerKeyboard, "searchShortcuts" to searchShortcuts, "searchHandoff" to searchHandoff,
+        "haptics" to haptics, "reduceMotion" to reduceMotion,
+    )
+
     companion object {
         const val MIN_GRID = 3
         const val MAX_GRID = 12
@@ -49,11 +64,29 @@ data class Settings(
 
 /** One `SharedPreferences` file. Credential-encrypted storage: read on the model thread after the unlock. */
 class Prefs(context: Context) {
-    private val sp: SharedPreferences = context.getSharedPreferences("oneform", Context.MODE_PRIVATE)
+    private val sp: SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     var layoutInitialized: Boolean
         get() = sp.getBoolean(KEY_INITIALIZED, false)
         set(value) = sp.edit().putBoolean(KEY_INITIALIZED, value).apply()
+
+    /** Set by the backup agent after Android restored this app's data (R13); cleared by the model's next load. */
+    var restorePending: Boolean
+        get() = sp.getBoolean(KEY_RESTORE_PENDING, false)
+        set(value) = sp.edit().putBoolean(KEY_RESTORE_PENDING, value).apply()
+
+    /** Widget ids from APPWIDGET_HOST_RESTORED, "old:new,old:new", applied by the model (R13). */
+    var widgetIdMap: String
+        get() = sp.getString("widgetIdMap", "") ?: ""
+        set(value) = sp.edit().putString("widgetIdMap", value).commit().let { }
+
+    /** The last automatic backup: time and a hash of what it held (daily backups only when something changed). */
+    var lastAutoBackup: Long
+        get() = sp.getLong("lastAutoBackup", 0L)
+        set(value) = sp.edit().putLong("lastAutoBackup", value).apply()
+    var lastAutoHash: Int
+        get() = sp.getInt("lastAutoHash", 0)
+        set(value) = sp.edit().putInt("lastAutoHash", value).apply()
 
     fun load(): Settings {
         val d = Settings()
@@ -136,6 +169,8 @@ class Prefs(context: Context) {
         }
 
         private const val KEY_INITIALIZED = "layoutInitialized"
+        const val FILE = "oneform"
+        const val KEY_RESTORE_PENDING = "restorePending"
         private val SORTS = setOf("az", "used", "recent")
         private val LABEL_COLORS = setOf("auto", "light", "dark")
         private val BACKINGS = setOf("shadow", "pill", "none")

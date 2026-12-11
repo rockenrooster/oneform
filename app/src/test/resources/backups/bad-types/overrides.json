@@ -1,0 +1,5 @@
+{
+  "apps": [
+    {"component": "com.example.mail/.Inbox", "user": "main", "label": "Post"}
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "pages": 1,
+  "items": [
+    {"ref": 1, "type": "app", "container": "workspace", "x": "3", "y": 0, "component": "a.b/.C"}
+  ]
+}

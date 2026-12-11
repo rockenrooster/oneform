@@ -13,8 +13,10 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED -> "boot_completed"
             else -> return
         }
+        // During a backup restore Android runs the process with the base Application class (R13): nothing to do.
+        val app = context.applicationContext as? OneFormApp ?: return
         val pending = goAsync()
-        (context.applicationContext as OneFormApp).graph.bootLog.event(event) {
+        app.graph.bootLog.event(event) {
             // PLAN M2: the role check runs on the log's thread, then the broadcast finishes.
             runCatching { DefaultHomeMonitor.check(context, event) }
             pending.finish()

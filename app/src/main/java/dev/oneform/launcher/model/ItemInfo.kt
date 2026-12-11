@@ -41,7 +41,13 @@ data class AppItem(
     val key: ComponentKey,
     val title: String,
     override val rank: Int = 0,
+    /** [RESTORE_PENDING]: imported or restored but not installed: greyed, a tap opens the store (DESIGN 11). */
+    val restore: Int = 0,
 ) : ItemInfo() {
+    companion object {
+        const val RESTORE_PENDING = 2
+    }
+
     override fun moved(container: Int, page: Int, x: Int, y: Int, w: Int, h: Int) =
         copy(container = container, page = page, x = x, y = y, w = w, h = h)
 }

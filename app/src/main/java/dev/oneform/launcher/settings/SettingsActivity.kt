@@ -149,6 +149,8 @@ private fun SettingsScreen(graph: AppGraph, resumeTick: Int) {
     var filter by rememberSaveable { mutableStateOf("") }
     var backProgress by remember { mutableFloatStateOf(0f) }
     val holder = rememberSaveableStateHolder()
+    val messages = remember { Messages() }
+    val lastBackup by produceState<Long?>(null, tick) { value = withContext(Dispatchers.IO) { lastBackupTime(context, graph) } }
 
     PredictiveBackHandler(enabled = page != null) { progress ->
         try {
@@ -163,6 +165,7 @@ private fun SettingsScreen(graph: AppGraph, resumeTick: Int) {
     }
     BackHandler(enabled = page == null && filter.isNotEmpty()) { filter = "" }
 
+    Box(Modifier.fillMaxSize()) {
     AnimatedContent(
         targetState = page,
         transitionSpec = {
@@ -174,7 +177,7 @@ private fun SettingsScreen(graph: AppGraph, resumeTick: Int) {
     ) { current ->
         holder.SaveableStateProvider(current ?: "root") {
             if (current == null) {
-                Root(s, isHome, filter, { filter = it }, onOpen = { p, row -> page = p.name; highlight = row }) {
+                Root(s, isHome, lastBackup?.let { whenText(context, it) }, filter, { filter = it }, onOpen = { p, row -> page = p.name; highlight = row }) {
                     roleLauncher.launch(homeRoleIntent(context))
                 }
             } else {
@@ -186,12 +189,14 @@ private fun SettingsScreen(graph: AppGraph, resumeTick: Int) {
                         alpha = 1f - backProgress * 0.3f
                     },
                 ) {
-                    PageContent(p, s, set, graph, isHome, tick, highlight, onBack = { page = null; highlight = null }) {
+                    PageContent(p, s, set, graph, messages, isHome, tick, highlight, onBack = { page = null; highlight = null }) {
                         roleLauncher.launch(homeRoleIntent(context))
                     }
                 }
             }
         }
+    }
+    SnackbarOverlay(messages)
     }
 }
 
@@ -218,7 +223,7 @@ private fun sortLabel(v: String) = when (v) {
 }
 
 /** Root summaries (DESIGN 12): the current state, so most questions need no tap. */
-fun summary(p: Page, s: Settings, isHome: Boolean): String = when (p) {
+fun summary(p: Page, s: Settings, isHome: Boolean, lastBackup: String? = null): String = when (p) {
     Page.HOME -> "${s.cols} x ${s.rows}, subgrid ${if (s.subgrid) "on" else "off"}"
     Page.DOCK -> "${s.dockCount} icons" + if (s.showSearchPill) ", search pill" else ""
     Page.DRAWER -> (if (s.drawerColumns == 0) "Automatic columns" else "${s.drawerColumns} columns") + ", " + sortLabel(s.drawerSort)
@@ -228,7 +233,7 @@ fun summary(p: Page, s: Settings, isHome: Boolean): String = when (p) {
     Page.SEARCH -> listOfNotNull("Apps", "shortcuts".takeIf { s.searchShortcuts }, "web".takeIf { s.searchHandoff }).joinToString(", ")
     Page.GESTURES -> "Swipe up: drawer. Swipe down: notifications"
     Page.BADGES -> "Off"
-    Page.BACKUP -> "Available in a later version"
+    Page.BACKUP -> lastBackup?.let { "Last backup $it" } ?: "No backups yet"
     Page.SYSTEM -> if (isHome) "Home app: OneForm" else "OneForm isn't the home app"
 }
 
@@ -236,6 +241,7 @@ fun summary(p: Page, s: Settings, isHome: Boolean): String = when (p) {
 private fun Root(
     s: Settings,
     isHome: Boolean,
+    lastBackup: String?,
     filter: String,
     onFilter: (String) -> Unit,
     onOpen: (Page, String?) -> Unit,
@@ -254,7 +260,7 @@ private fun Root(
                 }
                 for (p in Page.values()) {
                     ActionRow(
-                        p.title, summary(p, s, isHome),
+                        p.title, summary(p, s, isHome, lastBackup),
                         leading = { Glyph(p.glyph) },
                         trailing = { Glyph(Glyph.CHEVRON, size = 20.dp) },
                     ) { onOpen(p, null) }
@@ -374,6 +380,7 @@ private fun PageContent(
     s: Settings,
     set: (String, Any) -> Unit,
     graph: AppGraph,
+    messages: Messages,
     isHome: Boolean,
     tick: Int,
     hl: String?,
@@ -431,6 +438,7 @@ private fun PageContent(
                 LaterRows(page, hl)
             }
             Page.SYSTEM -> SystemPage(s, set, graph, isHome, tick, hl, onSetHome)
+            Page.BACKUP -> BackupPage(graph, messages, tick, hl)
             else -> LaterRows(page, hl)
         }
     }

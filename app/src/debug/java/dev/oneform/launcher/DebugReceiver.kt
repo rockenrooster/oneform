@@ -20,7 +20,7 @@ import org.json.JSONObject
 class DebugReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val cmd = intent.getStringExtra("cmd") ?: "dump"
-        val graph = (context.applicationContext as OneFormApp).graph
+        val graph = (context.applicationContext as? OneFormApp ?: return).graph
         val state = JSONObject()
         when (cmd) {
             "dump" -> dump(context, graph, state, intent.getBooleanExtra("items", false))

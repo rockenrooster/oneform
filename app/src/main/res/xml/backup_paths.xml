@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider paths: automatic backups (Settings > Backup and restore > Share) and exports for sharing. -->
+<paths>
+    <files-path name="backups" path="backups/" />
+    <cache-path name="exports" path="exports/" />
+</paths>

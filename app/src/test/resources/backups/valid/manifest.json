@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "app": {"version": "0.1.0", "code": 1},
+  "created": "2026-12-11T10:00:00Z",
+  "device": {"model": "Google Pixel 8", "sdk": 35},
+  "grid": {"cols": 5, "rows": 6, "dock": 5}
+}
