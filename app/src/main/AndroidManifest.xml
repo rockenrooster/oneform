@@ -7,10 +7,20 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Icon packs (R8): the actions they answer, declared for package visibility. -->
+    <queries>
+        <intent><action android:name="org.adw.launcher.THEMES" /></intent>
+        <intent><action android:name="com.novalauncher.THEME" /></intent>
+        <intent><action android:name="com.teslacoilsw.launcher.THEME" /></intent>
+        <intent><action android:name="com.anddoes.launcher.THEME" /></intent>
+        <intent><action android:name="com.gau.go.launcherex.theme" /></intent>
+    </queries>
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- Only for the opt-in home-app watchdog (PLAN M2); asked when its switch is turned on. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- "Lock hidden apps" (PLAN 09 T4): BiometricPrompt with the device credential. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <application
         android:name=".OneFormApp"
@@ -78,6 +88,15 @@
             android:noHistory="false"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Popup > Edit for an app (PLAN 09 T3): a sheet over home. -->
+        <activity
+            android:name=".settings.EditAppActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.OneForm.Sheet"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- A .oneform file opened from a file manager or a download (PLAN 08 T4): import confirmation. -->
         <activity

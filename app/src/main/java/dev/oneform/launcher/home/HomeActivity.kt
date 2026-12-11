@@ -141,6 +141,12 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         setContentView(dragLayer)
         lastConfig = Configuration(resources.configuration)
         graph.home = WeakReference(this)
+        // Pack calendar icons follow the date (PLAN 09 T2).
+        registerReceiver(dateReceiver, android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        })
         Log.d(TAG, "onCreate ${hashCode()} unlocked=${graph.unlockGate.isUnlocked}")
         graph.unlockGate.whenUnlocked { if (!isDestroyed) build() }
     }
@@ -148,6 +154,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     private fun build() {
         Log.d(TAG, "build ${hashCode()}")
         val palette = Palette.resolve(this)
+        graph.model.setThemeColors(palette.accentContainer, palette.onAccentContainer)   // themed icons (phase 09)
         val workspace = Workspace(this, dragLayer.router)
         val indicator = PageIndicator(this)
         val dock = CellLayout(this, 5, 1)
@@ -178,6 +185,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 startActivity(Intent(this@HomeActivity, dev.oneform.launcher.settings.SettingsActivity::class.java))
             }
             override fun loadShortcuts() { graph.model.loadSearchShortcuts { list -> views?.drawer?.setShortcuts(list) } }
+            override fun openHiddenApps() { views?.let { openHiddenApps(it) } }
         })
         val bar = DropTargetBar(this).apply { applyPalette(palette) }
         val snackbar = Snackbar(this).apply { applyPalette(palette) }
@@ -579,6 +587,41 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 thread.quitSafely()
             }
         }, ms)
+    }
+
+    override fun bindHiddenApps(hidden: List<AppEntry>) {
+        views?.drawer?.setHiddenApps(hidden)
+    }
+
+    override fun showMessage(text: String) {
+        views?.snackbar?.show(text)
+    }
+
+    /** Drawer overflow > Hidden apps, behind the device credential when "Lock hidden apps" is on (PLAN 09 T4). */
+    private fun openHiddenApps(v: Views) {
+        val secure = getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure
+        if (!v.settings.lockHidden || !secure) {
+            v.drawer.showHidden(true)
+            return
+        }
+        val b = android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle(getString(R.string.unlock_hidden))
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            b.setAllowedAuthenticators(
+                android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            b.setDeviceCredentialAllowed(true)
+        }
+        runCatching {
+            b.build().authenticate(android.os.CancellationSignal(), mainExecutor,
+                object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
+                        views?.drawer?.showHidden(true)
+                    }
+                })
+        }.onFailure { Log.w(TAG, "hidden apps lock", it) }   // never shown without the check
     }
 
     override fun bindApps(apps: List<AppEntry>) {
@@ -1064,7 +1107,29 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         val editable: ItemInfo? = item ?: entry?.let { AppItem(-1, 0, 0, 0, 0, key = it.key, title = it.label) }
         if (editable != null) actions += PopupMenu.Action(GlyphDrawable.Glyph.EDIT, getString(R.string.menu_edit)) {
             v.popup.dismiss()
-            editLabel(editable)
+            if (editable is AppItem) {
+                // Label and icon (PLAN 09 T3): a sheet over home.
+                startActivity(Intent(this, dev.oneform.launcher.settings.EditAppActivity::class.java)
+                    .putExtra("component", editable.key.component.flattenToString())
+                    .putExtra("user", graph.userSerials.serial(editable.key.user))
+                    .putExtra("label", editable.title))
+            } else {
+                editLabel(editable)
+            }
+        }
+        if (item == null && entry != null) {
+            val hidden = v.drawer.isHidden(entry.key)
+            actions += PopupMenu.Action(
+                if (hidden) GlyphDrawable.Glyph.SHOW else GlyphDrawable.Glyph.HIDE,
+                getString(if (hidden) R.string.menu_unhide else R.string.menu_hide),
+            ) {
+                v.popup.dismiss()
+                graph.model.setHidden(entry.key, !hidden)
+                v.snackbar.bringToFront()
+                v.snackbar.show(getString(if (hidden) R.string.app_unhidden else R.string.app_hidden, entry.label), getString(R.string.undo)) {
+                    graph.model.setHidden(entry.key, hidden)
+                }
+            }
         }
         if (item != null) actions += PopupMenu.Action(GlyphDrawable.Glyph.CLOSE, getString(R.string.drop_remove)) {
             v.popup.dismiss()
@@ -1371,8 +1436,13 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         }
     }
 
+    private val dateReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: Intent) = graph.model.refreshDateIcons().let { }
+    }
+
     override fun onDestroy() {
         Log.d(TAG, "onDestroy ${hashCode()}")
+        runCatching { unregisterReceiver(dateReceiver) }
         teardown()
         if (graph.home?.get() === this) graph.home = null
         super.onDestroy()
@@ -1395,6 +1465,9 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         out.put("grid", "${v.settings.cols}x${v.settings.rows}")
         out.put("darkText", v.hints.darkText)
         out.put("results", JSONArray(v.drawer.lastResults))
+        out.put("iconRenders", graph.iconLoader.renders.get())
+        out.put("iconBytes", graph.iconLoader.memoryBytes)
+        out.put("hiddenMode", v.drawer.hiddenMode)
         out.put("drawerBinds", v.drawer.adapter.binds)
         out.put("drawerBindsWithIcon", v.drawer.adapter.bindsWithIcon)
         v.home.metrics?.let { m ->
@@ -1470,6 +1543,15 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 }
             }
             "undo_import" -> graph.model.undoImport(lastImportToken)
+            // Debug builds hold SET_WALLPAPER (src/debug): a solid wallpaper to move the dynamic palette, then back.
+            "wallpaper" -> graph.backupExecutor.execute {
+                val c = intent.getIntExtra("color", android.graphics.Color.RED)
+                val b = android.graphics.Bitmap.createBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(c) }
+                runCatching { android.app.WallpaperManager.getInstance(this).setBitmap(b) }.onFailure { Log.w(TAG, "wallpaper", it) }
+            }
+            "wallpaper_clear" -> graph.backupExecutor.execute {
+                runCatching { android.app.WallpaperManager.getInstance(this).clear() }.onFailure { Log.w(TAG, "wallpaper", it) }
+            }
             "reset_layout" -> graph.model.resetLayout { lastImportToken = it }
             "place" -> graph.model.debugPlace(
                 intent.getStringExtra("pkg") ?: return false, intent.getIntExtra("page", 0),

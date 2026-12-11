@@ -227,8 +227,12 @@ fun summary(p: Page, s: Settings, isHome: Boolean, lastBackup: String? = null): 
     Page.HOME -> "${s.cols} x ${s.rows}, subgrid ${if (s.subgrid) "on" else "off"}"
     Page.DOCK -> "${s.dockCount} icons" + if (s.showSearchPill) ", search pill" else ""
     Page.DRAWER -> (if (s.drawerColumns == 0) "Automatic columns" else "${s.drawerColumns} columns") + ", " + sortLabel(s.drawerSort)
-    Page.ICONS -> "${(s.iconScale * 100).roundToInt()}%, " +
-        (if (s.showLabels) "labels ${s.labelSizeSp.roundToInt()} sp" else "no labels") + ", system icons"
+    Page.ICONS -> "${(s.iconScale * 100).roundToInt()}%, ${shapeLabel(s.iconShape)}, " +
+        when {
+            s.iconPack.isNotEmpty() -> "icon pack"
+            s.themedIcons -> "themed icons"
+            else -> "system icons"
+        }
     Page.FOLDERS -> "2 x 2 preview"
     Page.SEARCH -> listOfNotNull("Apps", "shortcuts".takeIf { s.searchShortcuts }, "web".takeIf { s.searchHandoff }).joinToString(", ")
     Page.GESTURES -> "Swipe up: drawer. Swipe down: notifications"
@@ -420,10 +424,28 @@ private fun PageContent(
                 ) { set("drawerSort", it) }
                 SwitchRow("Frequent apps row", "Your most used apps above the list", s.frequentRow, highlight = hl == "Frequent apps row") { set("frequentRow", it) }
                 SwitchRow("Open keyboard with the drawer", checked = s.drawerKeyboard, highlight = hl == "Open keyboard with the drawer") { set("drawerKeyboard", it) }
+                SectionHeader("Hidden apps")
+                ActionRow("Hidden apps", "Hide an app from its menu in the drawer; see them under the drawer's menu", highlight = hl == "Hidden apps")
+                SwitchRow("Lock hidden apps", "Ask for your screen lock before showing them", s.lockHidden, highlight = hl == "Lock hidden apps") { set("lockHidden", it) }
                 LaterRows(page, hl)
             }
             Page.ICONS -> {
                 val pct: (Float) -> String = { "${(it * 100).roundToInt()}%" }
+                SectionHeader("Icons")
+                ChoiceRow(
+                    "Icon shape", listOf("system" to "System", "circle" to "Circle", "squircle" to "Squircle", "rounded" to "Rounded"),
+                    s.iconShape, hl == "Icon shape",
+                ) { set("iconShape", it) }
+                var choosePack by remember { mutableStateOf(false) }
+                val packLabel = remember(s.iconPack) {
+                    s.iconPack.takeIf { it.isNotEmpty() }?.let { p -> runCatching { graph.app.packageManager.getApplicationLabel(graph.app.packageManager.getApplicationInfo(p, 0)).toString() }.getOrNull() }
+                }
+                ActionRow("Icon pack", packLabel ?: "System icons", highlight = hl == "Icon pack") { choosePack = true }
+                if (choosePack) IconPackChooser(graph, s.iconPack, onPick = { set("iconPack", it); choosePack = false }) { choosePack = false }
+                SwitchRow(
+                    "Themed icons", "Icons in your wallpaper's colours, where apps support it", s.themedIcons,
+                    highlight = hl == "Themed icons",
+                ) { set("themedIcons", it) }
                 SliderRow("Icon size on home", s.iconScale, 0.6f..1.3f, 13, pct, hl == "Icon size on home") { set("iconScale", (it * 20).roundToInt() / 20f) }
                 SliderRow("Icon size in the drawer", s.drawerIconScale, 0.6f..1.3f, 13, pct, hl == "Icon size in the drawer") { set("drawerIconScale", (it * 20).roundToInt() / 20f) }
                 SwitchRow("Show labels", checked = s.showLabels, highlight = hl == "Show labels") { set("showLabels", it) }
@@ -435,6 +457,7 @@ private fun PageContent(
             Page.SEARCH -> {
                 SwitchRow("App shortcuts in results", "Up to four, from the apps' own menus", s.searchShortcuts, highlight = hl == "App shortcuts in results") { set("searchShortcuts", it) }
                 SwitchRow("Web and Play Store rows", "Hand the search text to another app", s.searchHandoff, highlight = hl == "Web and Play Store rows") { set("searchHandoff", it) }
+                SwitchRow("Include hidden apps", "Hidden apps still appear in search results", s.includeHidden, highlight = hl == "Include hidden apps") { set("includeHidden", it) }
                 LaterRows(page, hl)
             }
             Page.SYSTEM -> SystemPage(s, set, graph, isHome, tick, hl, onSetHome)

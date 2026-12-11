@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <iconback img1="back_a" img2="back_b" />
+    <iconmask img1="mask" />
+    <iconupon img1="upon" />
+    <scale factor="0.8" />
+    <item component="ComponentInfo{com.android.chrome/com.google.android.apps.chrome.Main}" drawable="chrome" />
+    <item component="ComponentInfo{com.example.app/.MainActivity}" drawable="example" />
+    <item component="ComponentInfo{com.example.app/.MainActivity}" drawable="example_duplicate" />
+    <item component="ComponentInfo{broken}" drawable="broken" />
+    <item component=":LAUNCHER_ACTION_APP_DRAWER" drawable="drawer" />
+    <item component="ComponentInfo{com.missing.drawable/.A}" drawable="" />
+    <item component="ComponentInfo{com.google.android.deskclock/com.android.deskclock.DeskClock}" drawable="clock" />
+    <dynamic-clock drawable="clock" hourLayerIndex="1" minuteLayerIndex="2" defaultHour="10" defaultMinute="10" />
+    <calendar component="ComponentInfo{com.google.android.calendar/com.android.calendar.AllInOneActivity}" prefix="calendar_" />
+    <unknown-tag something="else" />
+</resources>

@@ -199,7 +199,8 @@ class SettingsBackupTest {
             iconScale = 1.15f, drawerIconScale = 0.85f, showLabels = false, labelSizeSp = 13f, labelColor = "dark",
             labelBacking = "pill", dockLabels = true, showSearchPill = false, drawerColumns = 6, drawerSort = "recent",
             frequentRow = false, drawerKeyboard = true, searchShortcuts = false, searchHandoff = false, haptics = false,
-            reduceMotion = true,
+            reduceMotion = true, iconShape = "squircle", iconPack = "com.example.pack", themedIcons = true,
+            lockHidden = true, includeHidden = true,
         )
         var back = Settings()
         for ((k, v) in s.entries()) {

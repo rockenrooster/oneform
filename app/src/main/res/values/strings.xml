@@ -84,4 +84,11 @@
     <string name="home_hint">Swipe up for apps. Hold empty space to edit.</string>
     <string name="dismiss">Dismiss</string>
     <string name="app_not_installed">%1$s, not installed. Opens the store.</string>
+    <string name="hidden_apps_header">Hidden apps. Hold an app to show it again.</string>
+    <string name="menu_hide">Hide</string>
+    <string name="menu_unhide">Unhide</string>
+    <string name="app_hidden">%1$s hidden.</string>
+    <string name="app_unhidden">%1$s is back in the drawer.</string>
+    <string name="icon_pack_removed">Icon pack removed. Using system icons.</string>
+    <string name="unlock_hidden">Hidden apps</string>
 </resources>

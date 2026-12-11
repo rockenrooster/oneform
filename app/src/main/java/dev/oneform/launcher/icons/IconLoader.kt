@@ -2,7 +2,6 @@ package dev.oneform.launcher.icons
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -17,7 +16,8 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Icons at the current size (PLAN 6.4): memory LRU -> `icons.db` -> rendered from the system icon. The model keeps
  * `icons.db` current (it knows package update times); this class only reads it. Views that show an icon hold their
- * own reference, so the LRU only bounds what is not on screen. Packs and shapes come in phase 09.
+ * own reference, so the LRU only bounds what is not on screen. Rendering (shape, pack, themed, overrides) is
+ * [IconRenderer]'s (phase 09).
  */
 class IconLoader(context: Context, private val serials: UserSerials) {
     private val app = context.applicationContext
@@ -36,6 +36,35 @@ class IconLoader(context: Context, private val serials: UserSerials) {
 
     /** Set by the model after the unlock. */
     @Volatile var iconDb: IconDb? = null
+
+    val packs = IconPackManager(app)
+    val renderer = IconRenderer(app, packs)
+
+    /** Set by the model from the settings and the palette. A change re-renders through the cache versions. */
+    @Volatile var style = dev.oneform.launcher.core.icons.IconStyle()
+        set(value) {
+            if (field != value) {
+                field = value
+                cache.evictAll()
+            }
+        }
+
+    /** The user's icon choices (`overrides.icon`) by app. */
+    @Volatile var overrides: Map<ComponentKey, String> = emptyMap()
+
+    /** Icons rendered since the process started (a cold start without changes renders none: `dump`). */
+    val renders = AtomicInteger()
+    val memoryBytes: Int get() = cache.size()
+
+    /** The cache version for [entry] (`IconKeyTest`): app update, size, style, override, calendar day. */
+    fun version(entry: AppEntry, appUpdate: Long): String {
+        val o = overrides[entry.key]
+        return dev.oneform.launcher.core.icons.IconStyle.version(appUpdate, sizePx, style, o, renderer.calendarDay(entry, style, o))
+    }
+
+    fun forget(key: ComponentKey) {
+        cache.remove(key)
+    }
 
     /** Edge length of rendered icons in px. Changing it drops the memory cache. */
     @Volatile var sizePx: Int = 0
@@ -111,17 +140,10 @@ class IconLoader(context: Context, private val serials: UserSerials) {
         }
     }
 
-    /** Renders the system icon at [sizePx]; any background thread. */
+    /** Renders [entry] at [sizePx] through the current style; any background thread. */
     fun render(entry: AppEntry): Bitmap {
-        val size = sizePx.coerceAtLeast(1)
-        val metrics = app.resources.displayMetrics
-        // Ask for a density whose 48 dp icon is at least as large as the bitmap.
-        val dpi = maxOf(metrics.densityDpi, (size * 160f / 48f).toInt())
-        val drawable = entry.info.getIcon(dpi) ?: entry.info.getBadgedIcon(dpi)
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        drawable.setBounds(0, 0, size, size)
-        drawable.draw(Canvas(bitmap))
-        return bitmap
+        renders.incrementAndGet()
+        return renderer.render(entry, sizePx.coerceAtLeast(1), style, overrides[entry.key])
     }
 
     private companion object {

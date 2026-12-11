@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <category title="Test" />
+    <item drawable="test_chrome" />
+    <item drawable="test_settings" />
+    <item drawable="test_maps" />
+    <item drawable="calendar_1" />
+    <item drawable="calendar_15" />
+</resources>

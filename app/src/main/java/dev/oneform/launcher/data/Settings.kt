@@ -37,6 +37,14 @@ data class Settings(
     val searchHandoff: Boolean = true,
     val haptics: Boolean = true,
     val reduceMotion: Boolean = false,
+    // Phase 09 (DESIGN 2.2, 2.4, 12).
+    /** "system", "circle", "squircle" or "rounded". */
+    val iconShape: String = "system",
+    /** Icon pack package; empty for system icons. */
+    val iconPack: String = "",
+    val themedIcons: Boolean = false,
+    val lockHidden: Boolean = false,
+    val includeHidden: Boolean = false,
 ) {
     /** Snapping step in units: half cells with subgrid positioning, whole cells without. */
     val step: Int get() = if (subgrid) 1 else 2
@@ -54,6 +62,8 @@ data class Settings(
         "drawerColumns" to drawerColumns, "drawerSort" to drawerSort, "frequentRow" to frequentRow,
         "drawerKeyboard" to drawerKeyboard, "searchShortcuts" to searchShortcuts, "searchHandoff" to searchHandoff,
         "haptics" to haptics, "reduceMotion" to reduceMotion,
+        "iconShape" to iconShape, "iconPack" to iconPack, "themedIcons" to themedIcons,
+        "lockHidden" to lockHidden, "includeHidden" to includeHidden,
     )
 
     companion object {
@@ -114,6 +124,11 @@ class Prefs(context: Context) {
             searchHandoff = sp.getBoolean("searchHandoff", d.searchHandoff),
             haptics = sp.getBoolean("haptics", d.haptics),
             reduceMotion = sp.getBoolean("reduceMotion", d.reduceMotion),
+            iconShape = sp.getString("iconShape", d.iconShape)?.takeIf { it in SHAPES } ?: d.iconShape,
+            iconPack = sp.getString("iconPack", d.iconPack) ?: d.iconPack,
+            themedIcons = sp.getBoolean("themedIcons", d.themedIcons),
+            lockHidden = sp.getBoolean("lockHidden", d.lockHidden),
+            includeHidden = sp.getBoolean("includeHidden", d.includeHidden),
         )
     }
 
@@ -131,6 +146,8 @@ class Prefs(context: Context) {
             .putString("labelColor", s.labelColor).putString("labelBacking", s.labelBacking)
             .putBoolean("searchShortcuts", s.searchShortcuts).putBoolean("searchHandoff", s.searchHandoff)
             .putBoolean("haptics", s.haptics).putBoolean("reduceMotion", s.reduceMotion)
+            .putString("iconShape", s.iconShape).putString("iconPack", s.iconPack).putBoolean("themedIcons", s.themedIcons)
+            .putBoolean("lockHidden", s.lockHidden).putBoolean("includeHidden", s.includeHidden)
             .apply()
     }
 
@@ -165,6 +182,11 @@ class Prefs(context: Context) {
             "searchHandoff" -> s.copy(searchHandoff = value.toBoolean())
             "haptics" -> s.copy(haptics = value.toBoolean())
             "reduceMotion" -> s.copy(reduceMotion = value.toBoolean())
+            "iconShape" -> if (value in SHAPES) s.copy(iconShape = value) else null
+            "iconPack" -> s.copy(iconPack = value.trim())
+            "themedIcons" -> s.copy(themedIcons = value.toBoolean())
+            "lockHidden" -> s.copy(lockHidden = value.toBoolean())
+            "includeHidden" -> s.copy(includeHidden = value.toBoolean())
             else -> null
         }
 
@@ -174,5 +196,6 @@ class Prefs(context: Context) {
         private val SORTS = setOf("az", "used", "recent")
         private val LABEL_COLORS = setOf("auto", "light", "dark")
         private val BACKINGS = setOf("shadow", "pill", "none")
+        private val SHAPES = setOf("system", "circle", "squircle", "rounded")
     }
 }

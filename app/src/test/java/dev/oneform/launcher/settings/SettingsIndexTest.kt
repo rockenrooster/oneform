@@ -10,7 +10,7 @@ class SettingsIndexTest {
         "cols", "rows", "dockCount", "iconScale", "labelSizeSp", "showLabels", "subgrid", "showSearchPill",
         "dockLabels", "drawerSort", "frequentRow", "drawerKeyboard", "labelColor", "labelBacking", "haptics",
         "reduceMotion", "watchdog", "pageIndicator", "wallpaperScroll", "drawerColumns", "drawerIconScale",
-        "searchShortcuts", "searchHandoff",
+        "searchShortcuts", "searchHandoff", "iconShape", "iconPack", "themedIcons", "lockHidden", "includeHidden",
     )
 
     @Test fun everyKeyOnExactlyOnePage() {

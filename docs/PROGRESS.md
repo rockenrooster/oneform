@@ -13,7 +13,7 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 - [x] R5 AppWidget host details (before phase 05)
 - [x] R6 Shortcuts and pin requests (before phase 04)
 - [ ] R7 LauncherApps callbacks, install sessions, profiles, archiving (before phase 10)
-- [ ] R8 Icon-pack formats (before phase 09)
+- [x] R8 Icon-pack formats (before phase 09)
 - [ ] R9 Notification badges and restricted settings (phase 07 part done: docs/research/restricted-settings.md; phase 10 for the rest)
 - [ ] R10 Status-bar actions (before phase 10)
 - [ ] R11 Wallpaper colours and blur (before phase 10)
@@ -107,12 +107,12 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 
 ## Phase 09: Icons, packs, overrides, hidden apps
 
-- [ ] T1 Normaliser, shapes, themed icons
-- [ ] T2 Icon packs
-- [ ] T3 Per-app label and icon
-- [ ] T4 Hidden apps
-- [ ] T5 Settings rows and previews
-- [ ] Acceptance 1 to 7
+- [x] T1 Normaliser, shapes, themed icons
+- [x] T2 Icon packs
+- [x] T3 Per-app label and icon
+- [x] T4 Hidden apps
+- [x] T5 Settings rows and previews
+- [x] Acceptance 1 to 7
 
 ## Phase 10: System integration
 
@@ -512,3 +512,43 @@ Acceptance (emulator, debug build unless noted):
   `.oneform` content URI opened in `ImportActivity`: confirm, import, Done goes home. Onboarding from a backup.
 - Auto Backup round trip with `bmgr` and the local transport (sequence in docs/research/auto-backup.md): layout back,
   restore flag set and cleared, widget as "Tap to set up". APPWIDGET_HOST_RESTORED not triggerable on the emulator.
+
+### 2026-12-11: phase 09, icons, icon packs, overrides, hidden apps
+
+Built:
+- `core/icons/IconStyle` (shape, pack and its version, themed colours) and the per-icon cache version (app update,
+  size, style, override, calendar day; `IconKeyTest`). `core/iconpack/AppFilter` and `AppFilterParser` over a small
+  pull-parser interface (`AppFilterParserTest` with StAX and a fixture: mappings, relative classes, duplicates,
+  malformed components, back/mask/upon/scale, calendar, dynamic clock, truncated XML).
+- `icons/IconRenderer`: override (pack drawable or picked image) -> pack mapping (calendar by day) -> themed
+  (monochrome layer on an accent-container plate; foreground silhouette fallback) -> pack back/mask/upon for unmapped
+  apps -> system icon through System, Circle, Squircle or Rounded; legacy icons normalised by a bounds scan, on a
+  plate of their lightened dominant colour when a shape is chosen. `IconPackManager`: discovery, appfilter per pack
+  version, drawables, `drawable.xml`. `IconLoader` renders through it and counts renders and bytes for `dump`.
+- Model: icon style from settings and palette, icon overrides, hidden apps (`bindHiddenApps`), pack removal falls back
+  with "Icon pack removed. Using system icons.", date changes re-render pack calendars, overrides keep each other
+  (the label edit no longer clears the icon or hidden flag), image overrides travel in backups.
+- UI: Edit sheet (`EditAppActivity`: label, pack chips, drawable grid, From image, Default, Reset); drawer Hide with
+  Undo, overflow > Hidden apps behind `BiometricPrompt` with the device credential, Unhide from there; Settings:
+  Icon shape, Icon pack chooser with four real icons per pack, Themed icons, Hidden apps, Lock hidden apps, Include
+  hidden apps in search.
+- Debug test pack (activity alias in `src/debug`, appfilter with three mappings, a mask treatment and a calendar).
+- Tests: JVM 71; instrumented `IconNormalizerTest` (3).
+
+Fixes found on the way:
+- `BiometricPrompt` needs `USE_BIOMETRIC` (missing at first: home crashed on Hidden apps and Android showed its
+  home chooser). Declared, and the call is guarded.
+
+Acceptance (emulator):
+1. System -> Squircle -> test pack: home, dock and drawer change within a second; after two restarts and opening
+   the drawer `iconRenders` is 0 (every icon from `icons.db`).
+2. With the pack: Chrome, Settings and Maps show pack icons, unmapped apps get back + mask + upon; a pack that is no
+   longer installed falls back with the snackbar (checked with a pack setting naming a missing package, the path the
+   package-removed callback takes; the test pack is OneForm itself and cannot be uninstalled alone).
+3. Calendar from the pack shows 11; `su 0 date` to the 14th shows 14; back to the 11th shows 11.
+4. Themed icons: a solid wallpaper (debug command) moves the dynamic palette and the themed icons follow.
+5. "Gmail_Work" with the pack's Maps icon survives a restart and export -> clear -> import (in `overrides.json`).
+6. Hide removes Maps from drawer and search ("Include hidden apps" brings it back to search); Undo restores; with
+   PIN 1234 and the lock on, Hidden apps asks for the credential and then lists the hidden apps; Unhide works.
+7. Staging A/B in one session: phase 08 381 / 364 ms, phase 09 with the pack 359 / 378 ms median cold start (no
+   regression); icon memory 1.5 MB of the 16 MB LRU.

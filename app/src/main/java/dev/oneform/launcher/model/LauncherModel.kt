@@ -48,6 +48,10 @@ class LauncherModel(
         fun iconsUpdated()
         /** Launch counts for search ranking, the frequent row and the "most used" sort (phase 06). */
         fun bindUsage(usage: Map<ComponentKey, dev.oneform.launcher.data.UsageDao.Usage>) {}
+        /** Apps the user hid (phase 09); [bindApps] gets the others. */
+        fun bindHiddenApps(hidden: List<AppEntry>) {}
+        /** A one-line notice for the home snackbar (DESIGN 11), e.g. the icon pack was removed. */
+        fun showMessage(text: String) {}
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -61,6 +65,10 @@ class LauncherModel(
     private lateinit var usageDao: dev.oneform.launcher.data.UsageDao
     private var usage: Map<Pair<String, Long>, dev.oneform.launcher.data.UsageDao.Usage> = emptyMap()
     private var labelOverrides: Map<Pair<String, Long>, String> = emptyMap()
+    /** Hidden apps (`overrides.hidden`) as (component, user serial). */
+    private var hiddenKeys: Set<Pair<String, Long>> = emptySet()
+    /** Themed plate and glyph colours from the home palette (accent-container, on-accent-container). */
+    private var themeColors = 0 to 0
     private var settings = Settings()
     private val items = ArrayList<ItemInfo>()
     private var pageCount = 1
@@ -114,10 +122,11 @@ class LauncherModel(
         overrideDao = OverrideDao(db)
         usageDao = dev.oneform.launcher.data.UsageDao(db)
         usage = usageDao.loadAll()
-        labelOverrides = overrideDao.loadAll().mapNotNull { (k, o) -> o.label?.let { k to it } }.toMap()
+        loadOverrides()
         iconDb = IconDb(context)
         icons.iconDb = iconDb
         icons.sizePx = iconSizePx(settings)
+        icons.style = styleFor(settings)
         post { it.bindSettings(settings) }
         val loadedSettings = settings
         main.post { settingsListeners.forEach { it(loadedSettings) } }
@@ -179,9 +188,73 @@ class LauncherModel(
     private fun rebind() {
         post { it.bindSettings(settings) }
         post { it.bindLayout(visibleLayout(), complete = true) }
-        post { it.bindApps(apps) }
+        postApps()
         postUsage()
     }
+
+    /** The drawer's apps without the hidden ones, and the hidden ones for their own list (phase 09). */
+    private fun postApps() {
+        val (hidden, shown) = apps.partition { (it.key.component.flattenToString() to serials.serial(it.key.user)) in hiddenKeys }
+        post { it.bindApps(shown) }
+        post { it.bindHiddenApps(hidden) }
+    }
+
+    /** Labels, hidden flags and icon choices from `overrides`. */
+    private fun loadOverrides() {
+        val all = overrideDao.loadAll()
+        labelOverrides = all.mapNotNull { (k, o) -> o.label?.let { k to it } }.toMap()
+        hiddenKeys = all.filterValues { it.hidden }.keys
+        icons.overrides = all.mapNotNull { (k, o) ->
+            val user = serials.user(k.second) ?: return@mapNotNull null
+            val cn = ComponentName.unflattenFromString(k.first) ?: return@mapNotNull null
+            o.icon?.let { ComponentKey(cn, user) to it }
+        }.toMap()
+    }
+
+    private fun styleFor(s: Settings): dev.oneform.launcher.core.icons.IconStyle {
+        val pack = s.iconPack.takeIf { it.isNotEmpty() && icons.packs.isInstalled(it) }
+        return dev.oneform.launcher.core.icons.IconStyle(
+            shape = s.iconShape, pack = pack, packVersion = pack?.let { icons.packs.version(it) } ?: 0,
+            themed = s.themedIcons, plate = themeColors.first, glyph = themeColors.second,
+        )
+    }
+
+    /** One override row changed; the others are kept. */
+    private fun updateOverride(key: ComponentKey, change: (OverrideDao.Override) -> OverrideDao.Override) {
+        val comp = key.component.flattenToString()
+        val serial = serials.serial(key.user)
+        val old = overrideDao.loadAll()[comp to serial] ?: OverrideDao.Override(null, null, false)
+        val next = change(old)
+        if (next.label == null && next.icon == null && !next.hidden) overrideDao.delete(comp, serial) else overrideDao.put(comp, serial, next)
+        loadOverrides()
+    }
+
+    /** Hide or unhide an app in the drawer and search (DESIGN 6, PLAN 09 T4). Placed icons stay on home. */
+    fun setHidden(key: ComponentKey, hidden: Boolean) = handler.post {
+        if (!loaded) return@post
+        updateOverride(key) { it.copy(hidden = hidden) }
+        postApps()
+    }
+
+    /** The user's icon for one app: "pack:<package>:<drawable>", "file:<name>", or null for the default. */
+    fun setIconOverride(key: ComponentKey, spec: String?) = handler.post {
+        if (!loaded) return@post
+        updateOverride(key) { it.copy(icon = spec) }
+        icons.forget(key)
+        reconcile()
+    }
+
+    /** The home palette changed (wallpaper colours): themed icons follow (acceptance 4). */
+    fun setThemeColors(plate: Int, glyph: Int) = handler.post {
+        if (themeColors == plate to glyph) return@post
+        themeColors = plate to glyph
+        if (!loaded || !settings.themedIcons) return@post
+        icons.style = styleFor(settings)
+        reconcile()
+    }
+
+    /** Date or time zone changed: pack calendar icons show the new day. */
+    fun refreshDateIcons() = handler.post { if (loaded && settings.iconPack.isNotEmpty()) reconcile() }
 
     private fun postUsage() {
         val byKey = HashMap<ComponentKey, dev.oneform.launcher.data.UsageDao.Usage>()
@@ -347,9 +420,22 @@ class LauncherModel(
         }
         if (layoutChanged) updatePageCount()
         post { it.bindLayout(visibleLayout(), complete = true) }
-        post { it.bindApps(apps) }
+        postApps()
         postUsage()
         Trace.endSection()
+
+        // An icon pack that was removed: system icons again, with a notice (DESIGN 11).
+        if (settings.iconPack.isNotEmpty() && !icons.packs.isInstalled(settings.iconPack)) {
+            val next = settings.copy(iconPack = "")
+            settings = next
+            currentSettings = next
+            prefs.save(next)
+            post { it.bindSettings(next) }
+            main.post { settingsListeners.forEach { l -> l(next) } }
+            post { it.showMessage(context.getString(dev.oneform.launcher.R.string.icon_pack_removed)) }
+        }
+        val style = styleFor(settings)
+        if (icons.style != style) icons.style = style
 
         // Icons: re-render what is stale, store it, drop what no longer exists.
         val versions = iconDb.versions()
@@ -358,7 +444,7 @@ class LauncherModel(
         for (entry in apps) {
             val dbKey = icons.dbKey(entry.key)
             keep += dbKey
-            val version = "${installed[entry.packageName] ?: 0}:${icons.sizePx}"
+            val version = icons.version(entry, installed[entry.packageName] ?: 0)
             if (versions[dbKey] == version) continue   // cached and current; decoded on demand
             val bitmap = runCatching { icons.render(entry) }.getOrNull() ?: continue
             iconDb.put(dbKey, version, entry.label, bitmap)
@@ -458,8 +544,10 @@ class LauncherModel(
         post { it.bindSettings(next) }
         main.post { settingsListeners.forEach { it(next) } }
         post { it.bindLayout(visibleLayout(), complete = true) }
-        if (iconSizePx(next) != iconSizePx(prev)) {
+        val style = styleFor(next)
+        if (iconSizePx(next) != iconSizePx(prev) || style != icons.style) {
             icons.sizePx = iconSizePx(next)
+            icons.style = style
             reconcile()
             post { it.iconsUpdated() }
         }
@@ -785,11 +873,7 @@ class LauncherModel(
     fun setLabel(item: ItemInfo, label: String) = handler.post {
         when (item) {
             is AppItem -> {
-                val comp = item.key.component.flattenToString()
-                val serial = serials.serial(item.key.user)
-                if (label.isBlank()) overrideDao.delete(comp, serial)
-                else overrideDao.put(comp, serial, OverrideDao.Override(label.trim(), null, false))
-                labelOverrides = overrideDao.loadAll().mapNotNull { (k, o) -> o.label?.let { k to it } }.toMap()
+                updateOverride(item.key) { it.copy(label = label.trim().ifBlank { null }) }
                 refreshApps()
             }
             is ShortcutItem -> {
@@ -977,6 +1061,11 @@ class LauncherModel(
         val overrides = overrideDao.loadAll().map { (k, o) ->
             dev.oneform.launcher.core.backup.BackupOverride(k.first, userName(k.second), o.label, o.icon, o.hidden)
         }
+        // Icons the user picked from an image travel in icons/ under their own name (PLAN 09 T3).
+        for (o in overrides) {
+            val name = o.icon?.takeIf { it.startsWith("file:") }?.removePrefix("file:") ?: continue
+            runCatching { java.io.File(icons.renderer.overrideDir, name).readBytes() }.getOrNull()?.let { iconFiles[name] = it }
+        }
         return dev.oneform.launcher.core.backup.Backup(
             manifest, pages = pageCount, defaultPage = settings.defaultPage, items = items,
             settings = settings.entries().map { (k, v) -> k to dev.oneform.launcher.core.backup.Json.of(v) },
@@ -1122,6 +1211,11 @@ class LauncherModel(
             for ((k, _) in overrideDao.loadAll()) overrideDao.delete(k.first, k.second)
             for (o in b.overrides) {
                 val user = userFor(o.user) ?: continue
+                o.icon?.takeIf { it.startsWith("file:") }?.removePrefix("file:")?.let { name ->
+                    b.icons[name]?.let { bytes ->
+                        runCatching { icons.renderer.overrideDir.apply { mkdirs() }.resolve(name).writeBytes(bytes) }
+                    }
+                }
                 overrideDao.put(o.component, serials.serial(user), OverrideDao.Override(o.label, o.icon, o.hidden))
             }
         }
@@ -1133,7 +1227,7 @@ class LauncherModel(
         prefs.save(s)
         post { it.bindSettings(s) }
         main.post { settingsListeners.forEach { l -> l(s) } }
-        labelOverrides = overrideDao.loadAll().mapNotNull { (k, o) -> o.label?.let { k to it } }.toMap()
+        loadOverrides()
         loadItems()
         normalizeFolders()
         for ((pkg, user) in items.filterIsInstance<ShortcutItem>().map { it.packageName to it.user }.distinct()) updatePins(pkg, user)

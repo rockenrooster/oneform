@@ -58,6 +58,8 @@ class DrawerView(
         fun canHandoff(web: Boolean): Boolean
         fun chooseSort(sort: String)
         fun openDrawerSettings()
+        /** Drawer overflow > Hidden apps: [showHidden] after the lock check (PLAN 09 T4). */
+        fun openHiddenApps()
         /** First search: index shortcuts (in the background) and call [setShortcuts]. */
         fun loadShortcuts()
     }
@@ -84,6 +86,12 @@ class DrawerView(
     private var columns = Dimens.DRAWER_COLUMNS
     private var settings = Settings()
     private var apps: List<AppEntry> = emptyList()
+    private var hiddenApps: List<AppEntry> = emptyList()
+    /** Showing the hidden apps instead of the others (overflow > Hidden apps). */
+    var hiddenMode = false
+        private set
+    /** What search ranks: the drawer's apps, plus the hidden ones when "Include hidden apps" is on. */
+    private var searchable: List<AppEntry> = emptyList()
     private var usage: Map<ComponentKey, UsageDao.Usage> = emptyMap()
     private var ranker: Ranker? = null
     private var shortcutIndex: List<Pair<ShortcutInfo, AppEntry>>? = null
@@ -231,6 +239,22 @@ class DrawerView(
         render()
     }
 
+    fun setHiddenApps(list: List<AppEntry>) {
+        hiddenApps = list
+        rebuildRanker()
+        if (hiddenMode && list.isEmpty()) hiddenMode = false
+        render()
+    }
+
+    fun isHidden(key: ComponentKey) = hiddenApps.any { it.key == key }
+
+    fun showHidden(show: Boolean) {
+        hiddenMode = show && hiddenApps.isNotEmpty()
+        if (query.isNotEmpty()) field.setText("")
+        render()
+        scrollToTop()
+    }
+
     fun setUsage(map: Map<ComponentKey, UsageDao.Usage>) {
         usage = map
         rebuildRanker()
@@ -239,9 +263,13 @@ class DrawerView(
 
     fun applySettings(s: Settings) {
         val changed = s.drawerSort != settings.drawerSort || s.frequentRow != settings.frequentRow ||
-            s.searchShortcuts != settings.searchShortcuts || s.searchHandoff != settings.searchHandoff
+            s.searchShortcuts != settings.searchShortcuts || s.searchHandoff != settings.searchHandoff ||
+            s.includeHidden != settings.includeHidden
         settings = s
-        if (changed) render()
+        if (changed) {
+            rebuildRanker()
+            render()
+        }
     }
 
     fun setShortcuts(index: List<Pair<ShortcutInfo, AppEntry>>) {
@@ -252,8 +280,10 @@ class DrawerView(
 
     private fun rebuildRanker() {
         val now = System.currentTimeMillis()
-        ranker = Ranker(apps.map { Prepared(it.label) }, IntArray(apps.size) { i ->
-            usage[apps[i].key]?.let { Ranker.boost(it.launches, it.lastUsed, now) } ?: 0
+        val list = if (settings.includeHidden) apps + hiddenApps else apps
+        searchable = list
+        ranker = Ranker(list.map { Prepared(it.label) }, IntArray(list.size) { i ->
+            usage[list[i].key]?.let { Ranker.boost(it.launches, it.lastUsed, now) } ?: 0
         })
     }
 
@@ -272,6 +302,17 @@ class DrawerView(
     }
 
     private fun renderBrowse() {
+        if (hiddenMode) {
+            // The hidden apps (DESIGN 8 overflow): a header line, the grid, no rail.
+            val rows = ArrayList<DrawerRow>(hiddenApps.size + 1)
+            rows += DrawerRow.Message(context.getString(R.string.hidden_apps_header))
+            hiddenApps.forEach { rows += DrawerRow.App(it) }
+            sectionStarts = IntArray(0)
+            rail.setLetters(emptyList())
+            lastResults = emptyList()
+            adapter.submit(rows)
+            return
+        }
         val rows = ArrayList<DrawerRow>(apps.size + 8)
         if (settings.frequentRow && settings.drawerSort != "used") {
             val top = apps.filter { (usage[it.key]?.launches ?: 0) > 0 }
@@ -314,8 +355,8 @@ class DrawerView(
         }
         val rows = ArrayList<DrawerRow>()
         val hits = r.rank(q, columns * 2)
-        hits.forEachIndexed { i, h -> rows += DrawerRow.App(apps[h.index], h.positions, best = i == 0) }
-        lastResults = hits.map { apps[it.index].label }
+        hits.forEachIndexed { i, h -> rows += DrawerRow.App(searchable[h.index], h.positions, best = i == 0) }
+        lastResults = hits.map { searchable[it.index].label }
         val sIndex = shortcutIndex
         val sr = shortcutRanker
         if (sIndex != null && sr != null && settings.searchShortcuts) {
@@ -381,7 +422,7 @@ class DrawerView(
                 }
             }, LinearLayout.LayoutParams(dp(232f).roundToInt(), ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        row(R.string.hidden_apps, enabled = false) {}   // phase 09
+        row(R.string.hidden_apps, enabled = hiddenApps.isNotEmpty()) { host.openHiddenApps() }
         row(R.string.sort_az, settings.drawerSort == "az") { host.chooseSort("az") }
         row(R.string.sort_used, settings.drawerSort == "used") { host.chooseSort("used") }
         row(R.string.sort_recent, settings.drawerSort == "recent") { host.chooseSort("recent") }
@@ -421,6 +462,10 @@ class DrawerView(
     /** Back inside the drawer (DESIGN 8): the menu, then the search text (the system already hid the keyboard). */
     fun onBack(): Boolean {
         menu?.let { removeView(it); menu = null; return true }
+        if (hiddenMode) {
+            showHidden(false)
+            return true
+        }
         if (query.isNotEmpty()) {
             field.setText("")
             return true
@@ -431,6 +476,7 @@ class DrawerView(
     /** The drawer closed: reset search and focus. */
     fun onClosed() {
         menu?.let { removeView(it); menu = null }
+        if (hiddenMode) showHidden(false)
         hideKeyboard()
         if (query.isNotEmpty()) field.setText("")
         editText?.clearFocus()
