@@ -17,9 +17,9 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 - [ ] R9 Notification badges and restricted settings (phase 07 for the settings part, phase 10 for the rest)
 - [ ] R10 Status-bar actions (before phase 10)
 - [ ] R11 Wallpaper colours and blur (before phase 10)
-- [ ] R12 Launcher3 reorder and accessibility drag (before phase 03)
+- [x] R12 Launcher3 reorder and accessibility drag (before phase 03)
 - [ ] R13 Auto Backup and widget id remapping (before phase 08)
-- [ ] R14 Predictive back in a HOME activity (before phase 03)
+- [x] R14 Predictive back in a HOME activity (before phase 03)
 - [ ] R15 Launch animation options (before phase 11)
 - [ ] R16 Macrobenchmark and baseline profile for a HOME app (before phase 12)
 
@@ -56,13 +56,13 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 
 ## Phase 03: Drag-and-drop and edit mode
 
-- [ ] T1 `GridSolver` with property tests
-- [ ] T2 Drag system (controller, view, targets, reorder, page edge, from drawer)
-- [ ] T3 Snackbar and `UndoStack`
-- [ ] T4 Edit mode with live grid panel
-- [ ] T5 Accessibility actions, first pass
-- [ ] T6 Haptics and states
-- [ ] Acceptance 1 to 8
+- [x] T1 `GridSolver` with property tests
+- [x] T2 Drag system (controller, view, targets, reorder, page edge, from drawer)
+- [x] T3 Snackbar and `UndoStack`
+- [x] T4 Edit mode with live grid panel
+- [x] T5 Accessibility actions, first pass
+- [x] T6 Haptics and states
+- [x] Acceptance 1 to 8 (7: through the same code path, TalkBack-driven run deferred to phase 11)
 
 ## Phase 04: Folders, long-press menu, shortcuts
 
@@ -278,3 +278,38 @@ Decisions and plan changes:
   not show at all: emulator PSS favours software bitmaps; real devices do not.
 - Items of installed but not launchable apps (disabled, mid-update) are kept in the database and hidden; only
   uninstalled packages lose their items.
+
+### 2026-12-11: phase 03, drag-and-drop and edit mode
+
+Built: `core/grid/GridSolver` (free, push cluster, relocate, invalid; R12), model edits with one level of snapshot
+undo (`moveItems`, `addApp`, `removeItem`, `deletePage`, `setDefaultPage`, `applyGrid`, `undo`), `drag/`
+(`DragController`, `DragView` with an elevation shadow, `DropTargetBar`), `CellLayout` landing outline and edit
+grid, `DragLayer` transform-aware mapping, edge glow, pinch detection and edit-mode drag start, `Snackbar`,
+`EditModeController` (page scale and dots, chips, "+" page, tray, live grid panel with FLIP moves, selection chip),
+`AccessibleMove` (Move and Remove actions, focusable targets), `ui/Glyphs`, `scripts\perf.ps1 -Frames drag`.
+
+Tests: JVM 28 (adds `GridSolverTest`: fixed cases and 500 random layouts). Scripted on the emulator (debug):
+1. Push: Maps dropped on YouTube's cell moving right -> YouTube and Gmail shift one cell (cluster push). Move to a
+   free cell; drawer -> home (Calendar added); full dock swap (YouTube in, Chrome to YouTube's origin); Remove with
+   snackbar and Undo back to the exact cell; Back during a drag writes nothing; a long-press released without moving
+   returns the item.
+2. Subgrid on: a drop lands at x=1 (half a cell); toggling subgrid moves nothing.
+3. Scripted drag to the right edge turns pages and creates page 3 past the last page.
+5. As in 1.
+6. Edit mode by long-press on empty space: grid panel preview 6x6 -> Cancel restores 5x6; 5x7 -> Done commits ->
+   Undo restores 5x6; Back leaves edit mode.
+7. Accessible Move via the debug command (`a11y_move`): 28 targets; "Row 3, column 2" moves Maps to (2,4). TalkBack is
+   installed on the image; the TalkBack-driven run is part of the phase 11 audit.
+8. Drag across pages (staging, 3 seeded pages, 3 runs): 143 frames, p95 18-20 ms, p99 18-32 ms.
+
+Bugs found and fixed while testing:
+- The drop-target panel (status inset + 72 dp) covered most of the first row: dragging along row 0 dropped on
+  Remove. Fix: the workspace scales below the panel during drags (DESIGN 6 updated).
+- `DragLayer` lost the event that started its interception, so a long-press released without moving left the drag
+  open; the intercepted event now goes to the drag handler too.
+- The grid panel compared against the preview settings, so Done neither committed nor cancelled.
+- Accessible-move targets captured the loop variables by reference (every target moved to the last position).
+- The snackbar was hidden under edit mode's tray (now brought to the front and lifted above the tray).
+
+Design changes (DESIGN.md updated): workspace shrink during drags; grid panel about 290 dp, not 208; no Remove target
+for items dragged from the drawer. Phase 11 should look again at the drop panel over the first row in edit mode.

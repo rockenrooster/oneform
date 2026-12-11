@@ -84,6 +84,9 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
 
     fun hasIcon() = icon != null
 
+    /** The icon as drawn (a hardware bitmap except on the first page at cold start). */
+    val iconBitmap: Bitmap? get() = icon
+
     /** Sizes from [HomeMetrics]; [labelColor] is used on panels, [darkText] on the wallpaper. */
     fun applyStyle(
         iconPx: Int, labelTextPx: Float, labelLinePx: Int, labelGapPx: Int, showLabel: Boolean,

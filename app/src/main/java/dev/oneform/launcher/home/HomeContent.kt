@@ -36,6 +36,23 @@ class HomeContent(
 
     override fun shouldDelayChildPressedState() = false
 
+    /**
+     * During a drag the drop-target panel covers the top of the first row, so the workspace scales about its bottom
+     * centre until its top clears the panel by 8 dp (as Launcher3's spring-loaded state; DESIGN 6, added in phase 03).
+     */
+    fun setDragShrink(on: Boolean, panelBottom: Int) {
+        val m = metrics ?: return
+        val h = m.workspaceBottom - m.workspaceTop
+        val overlap = panelBottom + 8f * m.density - m.workspaceTop
+        val scale = if (on && overlap > 0f && h > 0f) (1f - overlap / h).coerceIn(0.7f, 1f) else 1f
+        workspace.pivotX = workspace.width / 2f
+        workspace.pivotY = workspace.height.toFloat()
+        workspace.animate().scaleX(scale).scaleY(scale)
+            .setDuration(dev.oneform.launcher.ui.Motion.TARGET_BAR_MS)
+            .setInterpolator(if (on) dev.oneform.launcher.ui.Motion.EASE_OUT else dev.oneform.launcher.ui.Motion.EASE_IN)
+            .start()
+    }
+
     /** Re-applies the current metrics, palette and label colour to every icon (after a bind or a colour change). */
     fun restyle() {
         metrics?.let { apply(it) }

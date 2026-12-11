@@ -56,7 +56,7 @@ cards), `r-lg` 20 (popup, widget placeholder, page outline), `r-xl` 28 (folder p
 | Drawer | search field 48 high, 16 side margin, top = status inset + 8; 5 columns; row height 92; right rail 20 |
 | Popup menu | width 248; shortcut rows 48; action bar 64; 8 from screen edges; 8 from the icon |
 | Folder panel | width min(360, screen - 32); 4 columns, cells 80 x 92; title row 56; up to 4 rows, then pages |
-| Edit tray | 96 + navigation inset; grid panel 208 + inset |
+| Edit tray | 96 + navigation inset; grid panel about 290 + inset (four 48 dp control rows and the action row; 208 cannot hold them at 48 dp targets, changed in phase 03) |
 | Snackbar | 16 side margin, min height 48, bottom = navigation inset + 16 |
 | Touch target | never under 48 x 48, whatever the visual size |
 
@@ -220,6 +220,10 @@ While dragging:
 - **Drop targets**: a panel slides down from the top edge (200 `ease-out`; status inset + 72 high, `surface-container`
   at 97%, bottom radius 24) holding two targets 60 high: Remove (always) and Uninstall (user apps), both with icon
   and label. Entering one fills it (`danger` for Uninstall), scales the item to 0.9 and ticks.
+  While the panel is shown (outside edit mode), the workspace scales about its bottom centre until its top clears
+  the panel by 8 (about 0.89 on the reference phone, 200 `ease-out`, back 200 `ease-in`), as Launcher3's spring-
+  loaded state: otherwise the panel would cover most of the first row (added in phase 03). Items dragged from the
+  drawer have no Remove target.
 - Zones on an occupied icon: within 0.35 of a cell width from its centre is the folder zone; the rest is reorder.
 - Dock: accepts apps, shortcuts and folders. If the dock is full, hovering 200 ms over a dock icon swaps it into the
   dragged item's origin; an item from the drawer is refused.

@@ -91,4 +91,30 @@ object Motion {
 
     /** Reduced motion: cross-fades only, at most this long (DESIGN 4). */
     const val REDUCED_MS = 100L
+
+    // Drag and drop (DESIGN 4 and 6)
+    const val DRAG_SCALE = 1.12f
+    const val DRAG_TARGET_SCALE = 0.9f
+    const val PICKUP_MS = 120L
+    const val REORDER_DWELL_MS = 120L
+    const val REORDER_MS = 180L
+    const val REORDER_RETURN_MS = 150L
+    const val DOCK_SWAP_DWELL_MS = 200L
+    const val DROP_MS = 160L
+    const val RETURN_MS = 220L
+    const val EDGE_ZONE_DP = 24f
+    const val EDGE_FIRST_MS = 500L
+    const val EDGE_REPEAT_MS = 700L
+    const val TARGET_BAR_MS = 200L
+
+    // Edit mode (DESIGN 4 "Edit mode in / out", 6)
+    const val EDIT_SCALE = 0.88f
+    const val EDIT_IN_MS = 260L
+    const val EDIT_OUT_MS = 200L
+    const val GRID_CHANGE_MS = 220L
+
+    // Snackbar (DESIGN 3, 4)
+    const val SNACKBAR_MS = 5000L
+    const val SNACKBAR_IN_MS = 180L
+    const val SNACKBAR_OUT_MS = 120L
 }

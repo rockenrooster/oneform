@@ -3,4 +3,37 @@
     <string name="app_name">OneForm</string>
     <string name="search_apps">Search apps</string>
     <string name="app_not_available">This app isn\'t available</string>
+    <string name="drop_remove">Remove</string>
+    <string name="drop_uninstall">Uninstall</string>
+    <string name="removed_item">Removed %1$s</string>
+    <string name="undo">Undo</string>
+    <string name="edit_home_page">Home page</string>
+    <string name="edit_make_home_page">Make home page</string>
+    <string name="edit_delete_page">Delete page</string>
+    <string name="edit_widgets">Widgets</string>
+    <string name="edit_wallpaper">Wallpaper</string>
+    <string name="edit_grid">Grid</string>
+    <string name="edit_settings">Settings</string>
+    <string name="edit_columns">Columns</string>
+    <string name="edit_rows">Rows</string>
+    <string name="edit_icon_size">Icon size</string>
+    <string name="edit_subgrid">Subgrid positioning</string>
+    <string name="edit_decrease">Fewer %1$s</string>
+    <string name="edit_increase">More %1$s</string>
+    <plurals name="edit_items_move">
+        <item quantity="one">%d item will move</item>
+        <item quantity="other">%d items will move</item>
+    </plurals>
+    <string name="percent">%1$d%%</string>
+    <string name="cancel">Cancel</string>
+    <string name="done">Done</string>
+    <string name="page_deleted">Page deleted</string>
+    <string name="grid_changed">Grid changed</string>
+    <string name="choose_wallpaper">Choose wallpaper</string>
+    <string name="a11y_move">Move</string>
+    <string name="a11y_remove">Remove</string>
+    <string name="a11y_cell">Row %1$d, column %2$d</string>
+    <string name="a11y_dock_slot">Dock, position %1$d</string>
+    <string name="a11y_moved_to">%1$s moved to %2$s</string>
+    <string name="a11y_choose_place">Choose where to move %1$s: %2$d places</string>
 </resources>

@@ -1,13 +1,22 @@
 package dev.oneform.launcher.home
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.view.View
 import android.view.ViewGroup
+import dev.oneform.launcher.core.grid.CellRect
+import dev.oneform.launcher.ui.Dimens
+import dev.oneform.launcher.ui.Palette
+import dev.oneform.launcher.ui.dp
 import kotlin.math.roundToInt
 
 /**
  * One page (or the dock): children are placed on the half-cell lattice from their [LayoutParams] (PLAN 6.2). The
- * lattice is `2 * cols` by `2 * rows` units inside the padding.
+ * lattice is `2 * cols` by `2 * rows` units inside the padding. Also draws, behind the items, the drag's landing
+ * outline (DESIGN 6) and edit mode's page outline and grid dots.
  */
 class CellLayout(context: Context, cols: Int, rows: Int) : ViewGroup(context) {
     var cols = cols
@@ -18,11 +27,49 @@ class CellLayout(context: Context, cols: Int, rows: Int) : ViewGroup(context) {
     class LayoutParams(var x: Int, var y: Int, var w: Int, var h: Int) :
         ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
 
+    /** Where the dragged item will land, in units; [outlineInvalid] draws it in the danger colour. */
+    var landingOutline: CellRect? = null
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    var outlineInvalid = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    var dangerColor = 0xFFB3261E.toInt()
+
+    /** Edit mode visuals, 0 to 1 (faded in and out with the transition). */
+    var editProgress = 0f
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    var halfCellDots = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val rect = RectF()
+
     fun setGrid(cols: Int, rows: Int) {
         if (cols == this.cols && rows == this.rows) return
         this.cols = cols
         this.rows = rows
         requestLayout()
+        invalidate()
     }
 
     val unitWidth: Float get() = (width - paddingLeft - paddingRight).toFloat() / (cols * 2)
@@ -30,6 +77,16 @@ class CellLayout(context: Context, cols: Int, rows: Int) : ViewGroup(context) {
 
     fun addItem(view: View, x: Int, y: Int, w: Int, h: Int) {
         addView(view, LayoutParams(x, y, w, h))
+    }
+
+    /** The bounds of a unit rectangle in this view's coordinates. */
+    fun cellBounds(r: CellRect, out: RectF) {
+        val uw = unitWidth
+        val uh = unitHeight
+        out.set(
+            paddingLeft + (r.x * uw).roundToInt().toFloat(), paddingTop + (r.y * uh).roundToInt().toFloat(),
+            paddingLeft + ((r.x + r.w) * uw).roundToInt().toFloat(), paddingTop + ((r.y + r.h) * uh).roundToInt().toFloat(),
+        )
     }
 
     override fun checkLayoutParams(p: ViewGroup.LayoutParams?) = p is LayoutParams
@@ -64,5 +121,44 @@ class CellLayout(context: Context, cols: Int, rows: Int) : ViewGroup(context) {
             val top = paddingTop + (lp.y * uh).roundToInt()
             child.layout(left, top, left + child.measuredWidth, top + child.measuredHeight)
         }
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        if (editProgress > 0f) drawEditGrid(canvas)
+        landingOutline?.let { drawLanding(canvas, it) }
+        super.dispatchDraw(canvas)
+    }
+
+    /** Page outline (mockup .pageout) and grid dots: cell corners 3 dp at 55%, half-cell points 2 dp at 28%. */
+    private fun drawEditGrid(canvas: Canvas) {
+        val a = editProgress
+        val inset = -dp(6f)
+        rect.set(paddingLeft + inset, paddingTop + inset, width - paddingRight - inset, height - paddingBottom - inset)
+        fillPaint.color = Palette.withAlpha(Color.WHITE, 0.06f * a)
+        canvas.drawRoundRect(rect, dp(24f), dp(24f), fillPaint)
+        strokePaint.strokeWidth = dp(1.5f)
+        strokePaint.color = Palette.withAlpha(Color.WHITE, 0.42f * a)
+        canvas.drawRoundRect(rect, dp(24f), dp(24f), strokePaint)
+        val uw = unitWidth
+        val uh = unitHeight
+        for (y in 0..rows * 2) for (x in 0..cols * 2) {
+            val corner = x % 2 == 0 && y % 2 == 0
+            if (!corner && !halfCellDots) continue
+            fillPaint.color = Palette.withAlpha(Color.WHITE, (if (corner) 0.55f else 0.28f) * a)
+            canvas.drawCircle(paddingLeft + x * uw, paddingTop + y * uh, dp(if (corner) 1.5f else 1f), fillPaint)
+        }
+    }
+
+    /** DESIGN 6: white 40% stroke 2, fill white 12%, r-lg; inset like a widget (8 dp). */
+    private fun drawLanding(canvas: Canvas, r: CellRect) {
+        cellBounds(r, rect)
+        val inset = dp(4f)
+        rect.inset(inset, inset)
+        val radius = dp(Dimens.R_LG)
+        fillPaint.color = Palette.withAlpha(Color.WHITE, 0.12f)
+        canvas.drawRoundRect(rect, radius, radius, fillPaint)
+        strokePaint.strokeWidth = dp(2f)
+        strokePaint.color = if (outlineInvalid) dangerColor else Palette.withAlpha(Color.WHITE, 0.40f)
+        canvas.drawRoundRect(rect, radius, radius, strokePaint)
     }
 }

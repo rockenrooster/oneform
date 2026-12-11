@@ -3,14 +3,14 @@
 #   scripts\perf.ps1 -Baseline                      the image's own launcher: cold x10, hot x10, memory, frames
 #   scripts\perf.ps1 -Start cold|hot [-Runs 10]     OneForm (or -Package)
 #   scripts\perf.ps1 -Mem
-#   scripts\perf.ps1 -Frames pages|drawer
+#   scripts\perf.ps1 -Frames pages|drawer|drag   (drag: lifts the first icon, carries it across two page turns)
 #   scripts\perf.ps1 -All                           Start cold, Start hot, Mem, Frames pages, Frames drawer
 # -Package: the launcher package to measure (default: OneForm's debug/staging id). It is made the home app first.
 param(
     [switch]$Baseline,
     [ValidateSet('', 'cold', 'hot')][string]$Start = '',
     [switch]$Mem,
-    [ValidateSet('', 'pages', 'drawer')][string]$Frames = '',
+    [ValidateSet('', 'pages', 'drawer', 'drag')][string]$Frames = '',
     [switch]$All,
     [string]$Package = '',
     [int]$Runs = 10,
@@ -88,7 +88,13 @@ function Measure-Mem {
 function Measure-Frames([string]$scenario) {
     Invoke-Sh 'input keyevent KEYCODE_HOME' | Out-Null; Start-Sleep -Seconds 1
     Invoke-Sh "dumpsys gfxinfo $Package reset" | Out-Null
-    for ($i = 0; $i -lt 6; ++$i) {
+    if ($scenario -eq 'drag') {
+        # Long-press the first cell, move in steps to the right edge, hold for two page turns, drop.
+        $moves = (1..12 | ForEach-Object { "input motionevent MOVE $([int](125 + $_ * 75)) $([int](303 + $_ * 50)); " }) -join ''
+        Invoke-Sh "input motionevent DOWN 125 303; sleep 0.8; $moves input motionevent MOVE 1070 900; sleep 1.9; input motionevent MOVE 700 900; sleep 0.3; input motionevent UP 700 900" | Out-Null
+        Start-Sleep -Milliseconds 800
+    }
+    for ($i = 0; $i -lt 6 -and $scenario -ne 'drag'; ++$i) {
         if ($scenario -eq 'pages') {
             Invoke-Sh 'input swipe 900 1200 150 1200 200' | Out-Null; Start-Sleep -Milliseconds 700
             Invoke-Sh 'input swipe 150 1200 900 1200 200' | Out-Null; Start-Sleep -Milliseconds 700
@@ -115,6 +121,7 @@ if ($Baseline -or $All -or $Start -eq 'hot') { $result.hotStart = Measure-Start 
 if ($Baseline -or $All -or $Mem) { $result.memory = Measure-Mem }
 if ($Baseline -or $All -or $Frames -eq 'pages') { $result.framesPages = Measure-Frames 'pages' }
 if ($Baseline -or $All -or $Frames -eq 'drawer') { $result.framesDrawer = Measure-Frames 'drawer' }
+if ($Frames -eq 'drag') { $result.framesDrag = Measure-Frames 'drag' }
 Invoke-Sh 'input keyevent KEYCODE_HOME' | Out-Null
 
 New-Item -ItemType Directory -Force $OF_CAPTURES | Out-Null

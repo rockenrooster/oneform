@@ -1,0 +1,108 @@
+package dev.oneform.launcher.ui
+
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.drawable.Drawable
+import androidx.annotation.ColorInt
+
+/**
+ * The few line glyphs OneForm draws (24 dp grid, stroke 1.8, round caps, as the mockup's `svg.u`): no icon font or
+ * vector resources on the home screen's start path.
+ */
+class GlyphDrawable(private val glyph: Glyph, private val sizePx: Int, @ColorInt color: Int) : Drawable() {
+    enum class Glyph { WIDGETS, WALLPAPER, GRID, SETTINGS, HOME, TRASH, PLUS, MINUS, CHECK, CLOSE }
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        this.color = color
+    }
+    private val path = Path()
+    private val r = RectF()
+
+    fun setColor(@ColorInt color: Int) {
+        paint.color = color
+        invalidateSelf()
+    }
+
+    override fun getIntrinsicWidth() = sizePx
+    override fun getIntrinsicHeight() = sizePx
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        val s = minOf(b.width(), b.height()) / 24f
+        val ox = b.left + (b.width() - 24f * s) / 2f
+        val oy = b.top + (b.height() - 24f * s) / 2f
+        paint.strokeWidth = 1.8f * s
+        fun x(v: Float) = ox + v * s
+        fun y(v: Float) = oy + v * s
+        path.reset()
+        when (glyph) {
+            Glyph.WIDGETS -> {
+                for ((cx, cy) in listOf(4f to 4f, 13f to 4f, 4f to 13f)) {
+                    r.set(x(cx), y(cy), x(cx + 7f), y(cy + 7f)); canvas.drawRoundRect(r, 1.5f * s, 1.5f * s, paint)
+                }
+                path.moveTo(x(16.5f), y(13f)); path.lineTo(x(16.5f), y(20f))
+                path.moveTo(x(13f), y(16.5f)); path.lineTo(x(20f), y(16.5f))
+            }
+            Glyph.WALLPAPER -> {
+                r.set(x(3f), y(4f), x(21f), y(20f)); canvas.drawRoundRect(r, 2f * s, 2f * s, paint)
+                path.moveTo(x(3.5f), y(17f)); path.lineTo(x(9f), y(11f)); path.lineTo(x(13f), y(15f))
+                path.lineTo(x(16f), y(12.5f)); path.lineTo(x(20.5f), y(17f))
+                canvas.drawCircle(x(15.5f), y(8.5f), 1.5f * s, paint)
+            }
+            Glyph.GRID -> {
+                r.set(x(4f), y(4f), x(20f), y(20f)); canvas.drawRoundRect(r, 2f * s, 2f * s, paint)
+                path.moveTo(x(9.33f), y(4f)); path.lineTo(x(9.33f), y(20f))
+                path.moveTo(x(14.67f), y(4f)); path.lineTo(x(14.67f), y(20f))
+                path.moveTo(x(4f), y(9.33f)); path.lineTo(x(20f), y(9.33f))
+                path.moveTo(x(4f), y(14.67f)); path.lineTo(x(20f), y(14.67f))
+            }
+            Glyph.SETTINGS -> {
+                canvas.drawCircle(x(12f), y(12f), 3f * s, paint)
+                canvas.drawCircle(x(12f), y(12f), 7f * s, paint)
+                for (i in 0 until 8) {
+                    val a = Math.toRadians(i * 45.0)
+                    val c = Math.cos(a).toFloat()
+                    val sn = Math.sin(a).toFloat()
+                    path.moveTo(x(12f + 7f * c), y(12f + 7f * sn)); path.lineTo(x(12f + 9.5f * c), y(12f + 9.5f * sn))
+                }
+            }
+            Glyph.HOME -> {
+                path.moveTo(x(4f), y(11f)); path.lineTo(x(12f), y(4f)); path.lineTo(x(20f), y(11f))
+                path.moveTo(x(6f), y(9.5f)); path.lineTo(x(6f), y(20f)); path.lineTo(x(18f), y(20f)); path.lineTo(x(18f), y(9.5f))
+            }
+            Glyph.TRASH -> {
+                path.moveTo(x(4f), y(7f)); path.lineTo(x(20f), y(7f))
+                path.moveTo(x(9f), y(7f)); path.lineTo(x(9f), y(4f)); path.lineTo(x(15f), y(4f)); path.lineTo(x(15f), y(7f))
+                path.moveTo(x(6f), y(7f)); path.lineTo(x(7f), y(20f)); path.lineTo(x(17f), y(20f)); path.lineTo(x(18f), y(7f))
+            }
+            Glyph.PLUS -> {
+                path.moveTo(x(12f), y(5f)); path.lineTo(x(12f), y(19f)); path.moveTo(x(5f), y(12f)); path.lineTo(x(19f), y(12f))
+            }
+            Glyph.MINUS -> { path.moveTo(x(5f), y(12f)); path.lineTo(x(19f), y(12f)) }
+            Glyph.CHECK -> { path.moveTo(x(5f), y(12.5f)); path.lineTo(x(10f), y(17.5f)); path.lineTo(x(19f), y(7f)) }
+            Glyph.CLOSE -> {
+                path.moveTo(x(6f), y(6f)); path.lineTo(x(18f), y(18f)); path.moveTo(x(18f), y(6f)); path.lineTo(x(6f), y(18f))
+            }
+        }
+        canvas.drawPath(path, paint)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        paint.alpha = alpha
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        paint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
+}

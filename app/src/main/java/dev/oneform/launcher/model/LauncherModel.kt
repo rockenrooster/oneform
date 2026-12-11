@@ -304,6 +304,129 @@ class LauncherModel(
 
     private fun iconSizePx(s: Settings) = (context.resources.displayMetrics.density * Dimens.ICON * s.iconScale).roundToInt()
 
+    // ---- layout edits (phase 03) -------------------------------------------------------------------------------
+
+    /** A new position for an existing item. */
+    data class ItemMove(val id: Long, val container: Int, val page: Int, val x: Int, val y: Int)
+
+    /** The state before the last destructive edit: the whole layout and the settings (one level of undo). */
+    private class UndoEntry(val token: Long, val rows: List<ItemRow>, val settings: Settings)
+    private var undoEntry: UndoEntry? = null
+    private var undoCounter = 0L
+
+    private fun snapshot(): Long {
+        val token = ++undoCounter
+        undoEntry = UndoEntry(token, itemDao.loadAll(), settings)
+        return token
+    }
+
+    /** Moves items in one transaction (a drop with its displaced neighbours). */
+    fun moveItems(moves: List<ItemMove>) = handler.post {
+        if (!loaded || moves.isEmpty()) return@post
+        itemDao.inTransaction {
+            for (m in moves) {
+                val i = items.indexOfFirst { it.id == m.id }
+                if (i < 0) continue
+                val old = items[i]
+                itemDao.updatePosition(m.id, m.container, m.page, m.x, m.y, old.w, old.h, 0)
+                items[i] = old.moved(m.container, m.page, m.x, m.y)
+            }
+        }
+        updatePageCount()
+        post { it.bindLayout(visibleLayout(), complete = true) }
+    }
+
+    /** Adds an app (dropped from the drawer) and applies the moves it caused. */
+    fun addApp(key: ComponentKey, title: String, container: Int, page: Int, x: Int, y: Int, displaced: List<ItemMove>) =
+        handler.post {
+            if (!loaded) return@post
+            itemDao.inTransaction {
+                for (m in displaced) {
+                    val old = items.firstOrNull { it.id == m.id } ?: continue
+                    itemDao.updatePosition(m.id, m.container, m.page, m.x, m.y, old.w, old.h, 0)
+                }
+                itemDao.insert(appRow(key, title, container, page, x, y))
+            }
+            loadItems()
+            post { it.bindLayout(visibleLayout(), complete = true) }
+        }
+
+    /** Removes an item; [onUndoable] gets the undo token on the main thread. */
+    fun removeItem(id: Long, onUndoable: (Long) -> Unit) = handler.post {
+        if (!loaded) return@post
+        val token = snapshot()
+        itemDao.delete(listOf(id))
+        items.removeAll { it.id == id }
+        updatePageCount()
+        post { it.bindLayout(visibleLayout(), complete = true) }
+        main.post { onUndoable(token) }
+    }
+
+    /** Deletes a page and its items; later pages move up. */
+    fun deletePage(page: Int, onUndoable: (Long) -> Unit) = handler.post {
+        if (!loaded) return@post
+        val token = snapshot()
+        itemDao.inTransaction {
+            val doomed = items.filter { !it.inDock && it.page == page }.map { it.id }
+            itemDao.delete(doomed)
+            for (it in items) if (!it.inDock && it.page > page) {
+                itemDao.updatePosition(it.id, it.container, it.page - 1, it.x, it.y, it.w, it.h, 0)
+            }
+        }
+        // The default page keeps pointing at the same page, or the one that took the deleted page's place.
+        val lastPage = (items.filter { !it.inDock && it.page != page }.maxOfOrNull { if (it.page > page) it.page - 1 else it.page } ?: 0)
+        val newDefault = (if (settings.defaultPage > page) settings.defaultPage - 1 else settings.defaultPage)
+            .coerceIn(0, lastPage)
+        if (newDefault != settings.defaultPage) {
+            val next = settings.copy(defaultPage = newDefault)
+            settings = next
+            currentSettings = next
+            prefs.save(next)
+            post { it.bindSettings(next) }
+        }
+        loadItems()
+        post { it.bindLayout(visibleLayout(), complete = true) }
+        main.post { onUndoable(token) }
+    }
+
+    fun setDefaultPage(page: Int) = setValue("defaultPage", page.toString())
+
+    /** Grid, icon size and subgrid from edit mode's grid panel, with undo. */
+    fun applyGrid(cols: Int, rows: Int, iconScale: Float, subgrid: Boolean, onUndoable: (Long) -> Unit) = handler.post {
+        if (!loaded) return@post
+        val token = snapshot()
+        applySettings(settings.copy(
+            cols = cols.coerceIn(Settings.MIN_GRID, Settings.MAX_GRID),
+            rows = rows.coerceIn(Settings.MIN_GRID, Settings.MAX_GRID),
+            iconScale = iconScale.coerceIn(0.6f, 1.3f), subgrid = subgrid,
+        ))
+        main.post { onUndoable(token) }
+    }
+
+    /** Restores the state before the edit that returned [token], if it is still the last one. */
+    fun undo(token: Long) = handler.post {
+        val u = undoEntry?.takeIf { it.token == token } ?: return@post
+        undoEntry = null
+        itemDao.inTransaction {
+            itemDao.deleteAll()
+            for (row in u.rows) itemDao.insert(row)
+        }
+        if (u.settings != settings) {
+            val prevSize = iconSizePx(settings)
+            settings = u.settings
+            currentSettings = u.settings
+            prefs.save(u.settings)
+            post { it.bindSettings(u.settings) }
+            if (iconSizePx(u.settings) != prevSize) {
+                icons.sizePx = iconSizePx(u.settings)
+                reconcile()
+            }
+        }
+        loadItems()
+        post { it.bindLayout(visibleLayout(), complete = true) }
+        post { it.iconsUpdated() }
+    }
+
     // ---- debug commands (scripts\device.ps1) -------------------------------------------------------------------
 
     /** Replaces the workspace with [pages] pages of apps (repeating), for tests and performance runs. */

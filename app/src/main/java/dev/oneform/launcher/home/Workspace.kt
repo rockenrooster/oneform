@@ -27,6 +27,12 @@ class Workspace(context: Context, private val router: GestureRouter) : ViewGroup
     var currentPage = 0
         private set
 
+    /** Long-press and tap on empty space (edit mode enters on the first, selection clears on the second). */
+    var onEmptyLongPress: (() -> Unit)? = null
+    var onEmptyTap: (() -> Unit)? = null
+    private var emptyDown = false
+    private val longPressTask = Runnable { emptyDown = false; onEmptyLongPress?.invoke() }
+
     private var tracking = false
     private var lastX = 0f
     private var startPage = 0
@@ -43,6 +49,18 @@ class Workspace(context: Context, private val router: GestureRouter) : ViewGroup
         newPages.forEach { addView(it) }
         currentPage = keepPage.coerceIn(0, maxOf(0, pages.size - 1))
         post { scrollTo(currentPage * width, 0) }
+    }
+
+    /** Adds [page] at the end without moving the current scroll position. */
+    fun addPage(page: CellLayout) {
+        pages += page
+        addView(page)
+    }
+
+    fun removeLastPage() {
+        if (pages.size <= 1) return
+        removeView(pages.removeAt(pages.size - 1))
+        if (currentPage >= pages.size) snapToPage(pages.size - 1, animate = true)
     }
 
     fun snapToPage(page: Int, animate: Boolean, velocityX: Float = 0f) {
@@ -108,9 +126,12 @@ class Workspace(context: Context, private val router: GestureRouter) : ViewGroup
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 lastX = ev.x
+                emptyDown = true
+                postDelayed(longPressTask, android.view.ViewConfiguration.getLongPressTimeout().toLong())
                 return true   // empty space: keep the stream so a swipe can page
             }
             MotionEvent.ACTION_MOVE -> {
+                if (router.decision != GestureRouter.Decision.NONE) cancelEmptyPress()
                 if (!tracking && router.decision == GestureRouter.Decision.HORIZONTAL) beginTracking(ev)
                 if (tracking) {
                     val dx = lastX - ev.x
@@ -121,10 +142,22 @@ class Workspace(context: Context, private val router: GestureRouter) : ViewGroup
                     scrollTo((scrollX + step).roundToInt().coerceIn(-width / 3, max + width / 3), 0)
                 }
             }
-            MotionEvent.ACTION_UP -> if (tracking) endTracking(cancelled = false)
-            MotionEvent.ACTION_CANCEL -> if (tracking) endTracking(cancelled = true)
+            MotionEvent.ACTION_UP -> {
+                if (emptyDown && !tracking && router.decision == GestureRouter.Decision.NONE) onEmptyTap?.invoke()
+                cancelEmptyPress()
+                if (tracking) endTracking(cancelled = false)
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                cancelEmptyPress()
+                if (tracking) endTracking(cancelled = true)
+            }
         }
         return true
+    }
+
+    private fun cancelEmptyPress() {
+        emptyDown = false
+        removeCallbacks(longPressTask)
     }
 
     private fun beginTracking(ev: MotionEvent) {

@@ -25,9 +25,10 @@ class DrawerView(
     context: Context,
     icons: IconLoader,
     onLaunch: (AppEntry, IconView) -> Unit,
+    onLongPress: (AppEntry, IconView) -> Unit,
 ) : FrameLayout(context) {
     val field = SearchBarView(context, SearchBarView.Style.FIELD)
-    val adapter = AppsAdapter(icons, onLaunch)
+    val adapter = AppsAdapter(icons, onLaunch, onLongPress)
     val list = RecyclerView(context)
     private var insets = SystemInsets.NONE
 

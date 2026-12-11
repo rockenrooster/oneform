@@ -10,6 +10,7 @@ import dev.oneform.launcher.model.AppEntry
 class AppsAdapter(
     private val icons: IconLoader,
     private val onLaunch: (AppEntry, IconView) -> Unit,
+    private val onLongPress: (AppEntry, IconView) -> Unit,
 ) : RecyclerView.Adapter<AppsAdapter.Holder>() {
     class Holder(val icon: IconView) : RecyclerView.ViewHolder(icon)
 
@@ -37,6 +38,11 @@ class AppsAdapter(
         view.setOnClickListener {
             val pos = holder.bindingAdapterPosition
             if (pos != RecyclerView.NO_POSITION) onLaunch(apps[pos], view)
+        }
+        view.setOnLongClickListener {
+            val pos = holder.bindingAdapterPosition
+            if (pos != RecyclerView.NO_POSITION) onLongPress(apps[pos], view)
+            true
         }
         return holder
     }

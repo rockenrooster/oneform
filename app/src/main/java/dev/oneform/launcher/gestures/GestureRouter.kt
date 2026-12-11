@@ -31,6 +31,8 @@ class GestureRouter(private val slopPx: Float) {
                 downY = ev.y
                 decision = if (inSystemGestureZone(ev.x, ev.y)) Decision.IGNORED else Decision.NONE
             }
+            // A second finger (pinch) is never a page swipe or a drawer drag.
+            MotionEvent.ACTION_POINTER_DOWN -> if (decision == Decision.NONE) decision = Decision.IGNORED
             MotionEvent.ACTION_MOVE -> if (decision == Decision.NONE) {
                 val dx = ev.x - downX
                 val dy = ev.y - downY

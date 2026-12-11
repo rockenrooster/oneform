@@ -5,7 +5,23 @@ import android.app.ActivityOptions
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.LauncherApps
+import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
+import android.graphics.RectF
+import android.net.Uri
+import android.os.Build
+import android.view.Gravity
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import dev.oneform.launcher.core.grid.CellRect
+import dev.oneform.launcher.core.grid.GridMigration
+import androidx.core.view.ViewCompat
+import dev.oneform.launcher.gestures.GestureRouter
+import dev.oneform.launcher.ui.Motion
+import kotlin.math.roundToInt
+import dev.oneform.launcher.drag.DragController
+import dev.oneform.launcher.drag.DropTargetBar
+import dev.oneform.launcher.ui.dp
 import android.graphics.Rect
 import android.os.Bundle
 import android.util.Log
@@ -65,7 +81,18 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         var layout: HomeLayout? = null
         var appCount = 0
         var bound = false
+        lateinit var bar: DropTargetBar
+        lateinit var snackbar: Snackbar
+        lateinit var drag: DragController
+        lateinit var edit: EditModeController
+        lateinit var access: AccessibleMove
+        /** While the grid panel previews: the real layout and settings to return to. */
+        var committedLayout: HomeLayout? = null
+        var committedSettings: Settings? = null
     }
+
+    private var dragBack: OnBackInvokedCallback? = null
+    private var editBack: OnBackInvokedCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,12 +122,20 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         pill.applyPalette(palette)
 
         val scrim = View(this).apply { setBackgroundColor(palette.drawerSheet) }
-        val drawer = DrawerView(this, graph.iconLoader) { entry, view -> launch(entry.key, view) }
+        val drawer = DrawerView(
+            this, graph.iconLoader,
+            { entry, view -> launch(entry.key, view) },
+            { entry, view -> startDrawerDrag(entry, view) },
+        )
+        val bar = DropTargetBar(this).apply { applyPalette(palette) }
+        val snackbar = Snackbar(this).apply { applyPalette(palette) }
 
         val match = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         dragLayer.addView(home, match)
         dragLayer.addView(scrim, FrameLayout.LayoutParams(match))
         dragLayer.addView(drawer, FrameLayout.LayoutParams(match))
+        dragLayer.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        dragLayer.addView(snackbar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
 
         // Callbacks go through `views`: StateController reports progress 0 from its constructor, before it is set.
         val state = StateController(this, dragLayer, home, workspace, scrim, drawer) { p ->
@@ -115,11 +150,36 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         }
         val v = Views(palette, home, workspace, indicator, dock, pill, scrim, drawer, state, hints)
         v.settings = home.config
+        v.bar = bar
+        v.snackbar = snackbar
+        v.drag = DragController(dragLayer, workspace, dock, bar, DragHost(v))
+        v.edit = EditModeController(this, dragLayer, home, EditHost(v)).apply { applyPalette(palette) }
+        v.access = AccessibleMove(this, workspace, dock, { dragLayer.announceForAccessibility(it) }) { moves ->
+            graph.model.moveItems(moves)
+        }
         views = v
+        workspace.onEmptyLongPress = {
+            if (v.state.state == StateController.State.HOME && v.state.progress == 0f && !v.edit.active) v.edit.enter()
+        }
+        workspace.onEmptyTap = { if (v.edit.active) v.edit.deselect() }
+        state.drawerBlocked = { v.edit.active }
+        state.onTapOutside = { if (v.edit.active) v.edit.exit() }
+        dragLayer.onPinchIn = {
+            if (v.state.state == StateController.State.HOME && v.state.progress == 0f && !v.edit.active) v.edit.enter()
+        }
+        dragLayer.editDragStarter = { editDragStart(v) }
 
         dragLayer.touchHandler = state
-        dragLayer.onInsetsChanged = { home.requestLayout() }
-        workspace.onPagePosition = { indicator.position = it }
+        dragLayer.dragHandler = v.drag
+        dragLayer.onInsetsChanged = { ins ->
+            home.requestLayout()
+            applyOverlayInsets(v, ins)
+        }
+        applyOverlayInsets(v, dragLayer.insets)
+        workspace.onPagePosition = { pos ->
+            indicator.position = pos
+            if (kotlin.math.abs(pos - pos.roundToInt()) < 0.01f) v.edit.onPageChanged()
+        }
         home.onMetricsChanged = { m -> drawer.applyStyle(m, palette) }
         pill.setOnClickListener { state.openDrawer() }
 
@@ -165,11 +225,16 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         v.home.config = settings
         v.state.defaultPage = settings.defaultPage
         for (page in v.workspace.pages) page.setGrid(settings.cols, settings.rows)
+        v.edit.onPageChanged()
     }
 
-    override fun bindLayout(layout: HomeLayout, complete: Boolean) {
+    override fun bindLayout(layout: HomeLayout, complete: Boolean) = bindLayoutInternal(layout, animate = false)
+
+    /** [animate]: items move to their new cells (DESIGN 4 "Grid change in edit mode", 220 ms ase-std). */
+    private fun bindLayoutInternal(layout: HomeLayout, animate: Boolean) {
         val v = views ?: return
         val s = v.settings
+        val before = if (animate) snapshotPositions(v) else null
         val firstBind = !v.bound
         v.layout = layout
 
@@ -194,7 +259,24 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             if (item !is AppItem) continue
             val parent: CellLayout = if (item.inDock) v.dock else pages.getOrNull(item.page) ?: continue
             val view = existing.remove(item.id) ?: IconView(this, onWallpaper = true).also { icon ->
-                icon.setOnClickListener { (icon.item as? AppItem)?.let { launch(it.key, icon) } }
+                icon.setOnClickListener {
+                    val cur = views
+                    if (cur != null && cur.edit.active) cur.edit.select(icon)
+                    else (icon.item as? AppItem)?.let { launch(it.key, icon) }
+                }
+                icon.setOnLongClickListener { startItemDrag(icon); true }
+                // Drag-free editing (DESIGN 10): Move and Remove as accessibility actions.
+                ViewCompat.addAccessibilityAction(icon, getString(R.string.a11y_move)) { _, _ ->
+                    val cur = views ?: return@addAccessibilityAction false
+                    val it = icon.item ?: return@addAccessibilityAction false
+                    cur.access.start(it, cur.layout?.items ?: emptyList(), cur.settings.dockCount)
+                    true
+                }
+                ViewCompat.addAccessibilityAction(icon, getString(R.string.a11y_remove)) { _, _ ->
+                    val cur = views ?: return@addAccessibilityAction false
+                    icon.item?.let { DragHost(cur).removeItem(it) }
+                    true
+                }
             }
             if (view.item != item) {
                 view.item = item
@@ -214,10 +296,13 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             val page = if (keepPage >= 0) keepPage else if (firstBind) s.defaultPage else v.workspace.currentPage
             v.workspace.setPages(pages, page)
         }
-        v.indicator.pageCount = layout.pageCount
+        if (v.edit.active) ensurePlusPage(v)
+        v.indicator.pageCount = v.workspace.pageCount
         v.indicator.position = v.workspace.currentPage.toFloat()
         v.home.restyle()
         v.home.requestLayout()
+        if (v.edit.active) v.edit.apply(v.edit.progress)
+        before?.let { animateFromSnapshot(it) }
 
         if (firstBind) {
             v.bound = true
@@ -248,6 +333,266 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         v.workspace.pages.forEach(::refresh)
         refresh(v.dock)
         v.drawer.adapter.refreshIcons()
+    }
+
+    // ---- edit mode (phase 03) ----------------------------------------------------------------------------------
+
+    private class Pos(val parent: ViewGroup, val left: Int, val top: Int)
+
+    private fun snapshotPositions(v: Views): Map<IconView, Pos> {
+        val out = HashMap<IconView, Pos>()
+        for (p in v.workspace.pages) for (i in 0 until p.childCount) {
+            val c = p.getChildAt(i) as? IconView ?: continue
+            out[c] = Pos(p, c.left, c.top)
+        }
+        return out
+    }
+
+    /** FLIP: after the next layout, each view that stayed on its page slides from its old place to the new one. */
+    private fun animateFromSnapshot(before: Map<IconView, Pos>) {
+        val vto = dragLayer.viewTreeObserver
+        vto.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (vto.isAlive) vto.removeOnPreDrawListener(this)
+                val reduced = Compat.reducedMotion(this@HomeActivity)
+                for ((view, old) in before) {
+                    if (view.parent !== old.parent) continue
+                    val dx = (old.left - view.left).toFloat()
+                    val dy = (old.top - view.top).toFloat()
+                    if (dx == 0f && dy == 0f || reduced) continue
+                    view.translationX = dx
+                    view.translationY = dy
+                    view.animate().translationX(0f).translationY(0f).setDuration(Motion.GRID_CHANGE_MS)
+                        .setInterpolator(Motion.EASE_STD).start()
+                }
+                return true
+            }
+        })
+    }
+
+    private fun ensurePlusPage(v: Views) {
+        val last = v.workspace.pages.lastOrNull()
+        if (last == null || last.childCount > 0) addEmptyPage(v)
+    }
+
+    private fun addEmptyPage(v: Views): Int {
+        val page = CellLayout(this, v.settings.cols, v.settings.rows)
+        page.editProgress = v.edit.progress
+        v.workspace.addPage(page)
+        v.home.restyle()
+        v.indicator.pageCount = v.workspace.pageCount
+        return v.workspace.pageCount - 1
+    }
+
+    /** Edit mode: a drag starts when a touch that began on an icon moves (no long-press needed). */
+    private fun editDragStart(v: Views): Boolean {
+        if (!v.edit.active || v.drag.isDragging) return false
+        val d = dragLayer.router.decision
+        if (d == GestureRouter.Decision.NONE || d == GestureRouter.Decision.IGNORED) return false
+        val page = v.workspace.pages.getOrNull(v.workspace.currentPage) ?: return false
+        val pt = floatArrayOf(dragLayer.router.downX, dragLayer.router.downY)
+        dragLayer.mapToDescendant(page, pt)
+        for (i in 0 until page.childCount) {
+            val c = page.getChildAt(i) as? IconView ?: continue
+            if (pt[0] >= c.left && pt[0] < c.right && pt[1] >= c.top && pt[1] < c.bottom) {
+                v.edit.deselect()
+                startItemDrag(c)
+                return v.drag.isDragging
+            }
+        }
+        return false
+    }
+
+    private inner class EditHost(private val v: Views) : EditModeController.Host {
+        override val settings: Settings get() = v.settings
+        override val pageCount: Int get() = v.workspace.pageCount
+
+        override fun isPageEmpty(page: Int) = (v.workspace.pages.getOrNull(page)?.childCount ?: 0) == 0
+
+        override fun setDefaultPage(page: Int) { graph.model.setDefaultPage(page) }
+
+        override fun deletePage(page: Int) {
+            graph.model.deletePage(page) { token ->
+                v.snackbar.show(getString(R.string.page_deleted), getString(R.string.undo)) { graph.model.undo(token) }
+            }
+        }
+
+        override fun openWallpaper() {
+            runCatching {
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), getString(R.string.choose_wallpaper)))
+            }
+        }
+
+        override fun openSettings() {
+            startActivity(Intent(this@HomeActivity, dev.oneform.launcher.settings.SettingsActivity::class.java))
+        }
+
+        override fun previewGrid(cols: Int, rows: Int, iconScale: Float, subgrid: Boolean): Int {
+            if (v.committedLayout == null) {
+                v.committedLayout = v.layout
+                v.committedSettings = v.settings
+            }
+            val base = v.committedLayout ?: return 0
+            val baseSettings = v.committedSettings ?: return 0
+            val workspace = base.items.filter { !it.inDock }
+            val result = GridMigration.resize(
+                workspace.map { GridMigration.Item(it.id, it.page, it.rect) }, cols * 2, rows * 2, base.pageCount,
+                if (subgrid) 1 else 2,
+            )
+            val byId = base.items.associateBy { it.id }
+            val items = base.items.filter { it.inDock } + result.items.map { m ->
+                byId.getValue(m.id).moved(ItemInfo.CONTAINER_WORKSPACE, m.page, m.rect.x, m.rect.y, m.rect.w, m.rect.h)
+            }
+            bindSettings(baseSettings.copy(cols = cols, rows = rows, iconScale = iconScale, subgrid = subgrid))
+            bindLayoutInternal(HomeLayout(result.pageCount, items), animate = true)
+            return result.moved
+        }
+
+        override fun commitGrid(cols: Int, rows: Int, iconScale: Float, subgrid: Boolean) {
+            v.committedLayout = null
+            v.committedSettings = null
+            graph.model.applyGrid(cols, rows, iconScale, subgrid) { token ->
+                v.snackbar.show(getString(R.string.grid_changed), getString(R.string.undo)) { graph.model.undo(token) }
+            }
+        }
+
+        override fun cancelGrid() {
+            val s = v.committedSettings
+            val l = v.committedLayout
+            v.committedLayout = null
+            v.committedSettings = null
+            s?.let { bindSettings(it) }
+            l?.let { bindLayoutInternal(it, animate = true) }
+        }
+
+        override fun addEmptyPage(): Int = addEmptyPage(v)
+
+        override fun removeTrailingEmptyPages() {
+            v.layout?.let { bindLayoutInternal(it, animate = false) }
+        }
+
+        override fun onEditModeChanged(active: Boolean) {
+            // The snackbar sits above the tray while edit mode is open.
+            val lp = v.snackbar.layoutParams as FrameLayout.LayoutParams
+            lp.bottomMargin = dragLayer.insets.bottom + dp(16f).toInt() + if (active) dp(96f).toInt() else 0
+            v.snackbar.layoutParams = lp
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (active && editBack == null) {
+                    val cb = OnBackInvokedCallback { v.edit.onBack() }
+                    editBack = cb
+                    onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+                } else if (!active) {
+                    editBack?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+                    editBack = null
+                }
+            }
+        }
+
+        override fun removeItem(item: ItemInfo) = DragHost(v).removeItem(item)
+    }
+
+    // ---- drag and drop (phase 03) ------------------------------------------------------------------------------
+
+    private fun applyOverlayInsets(v: Views, ins: dev.oneform.launcher.ui.SystemInsets) {
+        v.bar.setTopInset(ins.top)
+        v.edit.applyInsets(ins)
+        val lp = v.snackbar.layoutParams as FrameLayout.LayoutParams
+        val side = dp(16f).toInt()
+        lp.setMargins(ins.left + side, 0, ins.right + side, ins.bottom + side)
+        v.snackbar.layoutParams = lp
+    }
+
+    private fun startItemDrag(icon: IconView) {
+        val v = views ?: return
+        val item = icon.item ?: return
+        val bitmap = icon.iconBitmap ?: return
+        v.drag.startDrag(icon, bitmap, item, null)
+    }
+
+    private fun startDrawerDrag(entry: AppEntry, icon: IconView) {
+        val v = views ?: return
+        val bitmap = icon.iconBitmap ?: return
+        v.drag.startDrag(icon, bitmap, null, entry)
+    }
+
+    private inner class DragHost(private val v: Views) : DragController.Host {
+        override val settings: Settings get() = v.settings
+        override val layout: HomeLayout? get() = v.layout
+
+        override fun findView(id: Long): IconView? {
+            fun inGroup(g: ViewGroup): IconView? {
+                for (i in 0 until g.childCount) {
+                    val c = g.getChildAt(i) as? IconView ?: continue
+                    if (c.item?.id == id) return c
+                }
+                return null
+            }
+            for (p in v.workspace.pages) inGroup(p)?.let { return it }
+            return inGroup(v.dock)
+        }
+
+        override fun iconBoundsIn(cell: CellLayout, rect: CellRect, inDock: Boolean, out: RectF) {
+            cell.cellBounds(rect, out)
+            val m = v.home.metrics ?: return
+            val icon = (if (inDock) m.dockIconPx else m.iconPx).toFloat()
+            val label = !inDock && m.showLabels && v.settings.showLabels
+            val content = icon + if (label) m.labelGapPx + m.labelLinePx else 0
+            val left = out.left + (out.width() - icon) / 2f
+            val top = out.top + (out.height() - content) / 2f
+            out.set(left, top, left + icon, top + icon)
+        }
+
+        override fun onDragStarted(fromDrawer: Boolean) {
+            if (fromDrawer) v.state.closeDrawer()
+            if (!v.edit.active) v.home.setDragShrink(true, v.bar.barHeight)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && dragBack == null) {
+                val cb = OnBackInvokedCallback { v.drag.cancel() }
+                dragBack = cb
+                onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
+            }
+        }
+
+        override fun onDragEnded() {
+            if (!v.edit.active) v.home.setDragShrink(false, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                dragBack?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            }
+            dragBack = null
+            // Drop pages added during the drag that stayed empty.
+            val count = v.layout?.pageCount ?: return
+            while (v.workspace.pageCount > count && v.workspace.pages.last().childCount == 0) {
+                v.workspace.removeLastPage()
+            }
+            if (v.edit.active) ensurePlusPage(v)
+            v.indicator.pageCount = v.workspace.pageCount
+        }
+
+        override fun commitMoves(moves: List<LauncherModel.ItemMove>) { graph.model.moveItems(moves) }
+
+        override fun commitAdd(
+            entry: AppEntry, container: Int, page: Int, x: Int, y: Int, displaced: List<LauncherModel.ItemMove>,
+        ) { graph.model.addApp(entry.key, entry.label, container, page, x, y, displaced) }
+
+        override fun removeItem(item: ItemInfo) {
+            val title = (item as? AppItem)?.title ?: ""
+            graph.model.removeItem(item.id) { token ->
+                v.snackbar.show(getString(R.string.removed_item, title), getString(R.string.undo)) {
+                    graph.model.undo(token)
+                }
+            }
+        }
+
+        override fun uninstall(packageName: String) {
+            runCatching {
+                startActivity(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", packageName, null)))
+            }
+        }
+
+        override fun canUninstall(packageName: String): Boolean = runCatching {
+            packageManager.getApplicationInfo(packageName, 0).flags and ApplicationInfo.FLAG_SYSTEM == 0
+        }.getOrDefault(false)
+
+        override fun addEmptyPage(): Int = addEmptyPage(v)
     }
 
     // ---- launching ---------------------------------------------------------------------------------------------
@@ -284,7 +629,9 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             // As Launcher3: Home pressed while the home screen has focus, and not brought to front from an app.
             val alreadyOnHome = hasWindowFocus() &&
                 (intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT) != Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT
-            views?.state?.onHomeIntent(alreadyOnHome)
+            val v = views ?: return
+            if (v.drag.isDragging) v.drag.cancel()
+            if (v.edit.active) v.edit.exit() else v.state.onHomeIntent(alreadyOnHome)
         }
     }
 
@@ -299,7 +646,13 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         // Below API 33 only (enableOnBackInvokedCallback). At rest, Back does nothing on the home screen.
-        views?.state?.handleBack()
+        val v = views ?: return
+        when {
+            v.drag.isDragging -> v.drag.cancel()
+            v.access.active -> v.access.cancel()
+            v.edit.active -> v.edit.onBack()
+            else -> v.state.handleBack()
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -340,6 +693,14 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         out.put("homeItems", v.layout?.items?.size ?: 0)
         out.put("grid", "${v.settings.cols}x${v.settings.rows}")
         out.put("darkText", v.hints.darkText)
+        v.home.metrics?.let { m ->
+            out.put("geom", JSONObject().apply {
+                put("wsLeft", m.workspaceLeft.toDouble()); put("wsTop", m.workspaceTop.toDouble())
+                put("cellW", m.cellWidth.toDouble()); put("cellH", m.cellHeight.toDouble())
+                put("dockTop", m.dockTop.toDouble()); put("dockBottom", m.dockBottom.toDouble())
+                put("barH", v.bar.barHeight); put("insetTop", m.insets.top)
+            })
+        }
         if (withItems) {
             val arr = JSONArray()
             for (item in graph.model.debugItems()) {
@@ -367,6 +728,12 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 intent.getIntExtra("x", 0), intent.getIntExtra("y", 0),
             )
             "clear_layout" -> graph.model.debugClearLayout()
+            "a11y_move" -> {
+                val id = intent.getLongExtra("id", -1)
+                val item = v.layout?.items?.firstOrNull { it.id == id } ?: return false
+                v.access.start(item, v.layout?.items ?: emptyList(), v.settings.dockCount)
+            }
+            "edit" -> if (v.edit.active) v.edit.exit() else v.edit.enter()
             else -> return false
         }
         return true

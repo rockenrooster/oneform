@@ -48,6 +48,10 @@ class StateController(
         private set
     var defaultPage = 0
 
+    /** Edit mode blocks the drawer gesture; taps that reach this controller (outside the pages) are reported. */
+    var drawerBlocked: () -> Boolean = { false }
+    var onTapOutside: (() -> Unit)? = null
+
     private var dragging = false
     private var dragStartY = 0f
     private var dragStartProgress = 0f
@@ -119,7 +123,11 @@ class StateController(
                 if (!dragging && shouldStartDrag()) beginDrag(ev)
                 if (dragging) setProgress((dragStartProgress + (dragStartY - ev.y) / dragRange()).coerceIn(0f, 1f))
             }
-            MotionEvent.ACTION_UP -> if (dragging) endDrag(cancelled = false)
+            MotionEvent.ACTION_UP -> if (dragging) {
+                endDrag(cancelled = false)
+            } else if (dragLayer.router.decision == GestureRouter.Decision.NONE) {
+                onTapOutside?.invoke()
+            }
             MotionEvent.ACTION_CANCEL -> if (dragging) endDrag(cancelled = true)
         }
         return true
@@ -128,7 +136,7 @@ class StateController(
     private fun shouldStartDrag(): Boolean {
         val d = dragLayer.router.decision
         return when (state) {
-            State.HOME -> d == GestureRouter.Decision.UP && progress == 0f
+            State.HOME -> d == GestureRouter.Decision.UP && progress == 0f && !drawerBlocked()
             State.DRAWER -> d == GestureRouter.Decision.DOWN && !drawer.canScrollUp()
         }
     }
