@@ -127,8 +127,8 @@ fun BoxScope.SnackbarOverlay(messages: Messages) {
     }
     AnimatedVisibility(
         visible = snack != null,
-        enter = slideInVertically(tween(180)) { it / 4 } + fadeIn(tween(180)),
-        exit = fadeOut(tween(120)),
+        enter = slideInVertically(tween(dev.oneform.launcher.ui.Motion.SNACKBAR_IN_MS.toInt())) { it / 4 } + fadeIn(tween(dev.oneform.launcher.ui.Motion.SNACKBAR_IN_MS.toInt())),
+        exit = fadeOut(tween(dev.oneform.launcher.ui.Motion.SNACKBAR_OUT_MS.toInt())),
         modifier = Modifier.align(Alignment.BottomCenter),
     ) {
         val s = snack ?: return@AnimatedVisibility

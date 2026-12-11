@@ -439,7 +439,7 @@ class DragController(
             !s.moved -> returnToOrigin(s)   // the long-press menu stays open
             t is Target.Bar && t.which == DropTargetBar.Target.REMOVE && s.item != null -> {
                 revertPreview(s)
-                s.view.animate().scaleX(0f).scaleY(0f).alpha(0f).setDuration(150).withEndAction { finish(s) }.start()
+                s.view.animate().scaleX(0f).scaleY(0f).alpha(0f).setDuration(dev.oneform.launcher.ui.Motion.REMOVE_MS).withEndAction { finish(s) }.start()
                 host.removeItem(s.item)
             }
             t is Target.Bar && t.which == DropTargetBar.Target.UNINSTALL && s.packageName != null -> {
@@ -566,7 +566,7 @@ class DragController(
     private fun returnToOrigin(s: Session) {
         val src = s.source
         if (src == null || !src.isAttachedToWindow || (src.parent as? View)?.isShown != true) {
-            s.view.animate().alpha(0f).setDuration(150).withEndAction { finish(s) }.start()
+            s.view.animate().alpha(0f).setDuration(dev.oneform.launcher.ui.Motion.REMOVE_MS).withEndAction { finish(s) }.start()
             return
         }
         val dest = RectF()

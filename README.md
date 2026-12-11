@@ -2,8 +2,7 @@
 
 A fast, quiet Android home screen. Open source (Apache-2.0), no account, no ads, no tracking.
 
-**Status: test builds (0.10).** Everything below works; the final design polish and the performance and release
-hardening are in progress (see `docs/PROGRESS.md`). Every build is published as a GitHub release and installed copies update
+**Status: test builds (0.11).** Everything below works; the performance and release hardening is in progress (see `docs/PROGRESS.md`). Every build is published as a GitHub release and installed copies update
 themselves.
 
 ## Install

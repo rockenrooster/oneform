@@ -213,7 +213,13 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
             darkText -> 0xFF1B1C1E.toInt()
             else -> Color.WHITE
         }
-        ringColor = palette.accent
+        // Focus ring (DESIGN 2.7): accent on panels; on the wallpaper the label colour, which is the one that contrasts
+        // with it (phase 11: an accent ring vanished on dark wallpapers).
+        ringColor = when {
+            !onWallpaper -> palette.accent
+            darkText -> 0xFF1B1C1E.toInt()
+            else -> Color.WHITE
+        }
         panelStateColor = palette.onSurface
         tileColor = palette.accentContainer
         mutedColor = palette.onSurfaceVariant
@@ -296,6 +302,7 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
             if (progress >= 0f) drawProgress(canvas)
             if (badgeTotal > 0) drawBadge(canvas)
             canvas.restoreToCount(save)
+            if (tile) drawEnterHint(canvas)
         } else if (pending) {
             fillPaint.color = Color.argb(150, 128, 128, 128)
             canvas.drawCircle(iconRect.centerX(), iconRect.centerY(), iconRect.width() / 2f, fillPaint)
@@ -409,6 +416,22 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         canvas.drawRoundRect(cellRect, h / 2f, h / 2f, badgePaint)
         val fm = badgeText.fontMetrics
         canvas.drawText(text, cx, cy - (fm.ascent + fm.descent) / 2f, badgeText)
+    }
+
+    private val enterText: String by lazy { context.getString(dev.oneform.launcher.R.string.search_enter) }
+
+    /** DESIGN 8 / mockup F07: the best match's "Enter" hint, a small accent chip on the tile's top edge. */
+    private fun drawEnterHint(canvas: Canvas) {
+        badgeText.textSize = dp(9f)
+        badgeText.color = onBadgeColor
+        val w = badgeText.measureText(enterText) + dp(10f)
+        val h = dp(14f)
+        val top = dp(4f) - h / 2f + dp(2f)
+        cellRect.set(width / 2f - w / 2f, top.coerceAtLeast(0f), width / 2f + w / 2f, top.coerceAtLeast(0f) + h)
+        badgePaint.color = badgeColor
+        canvas.drawRoundRect(cellRect, h / 2f, h / 2f, badgePaint)
+        val fm = badgeText.fontMetrics
+        canvas.drawText(enterText, cellRect.centerX(), cellRect.centerY() - (fm.ascent + fm.descent) / 2f, badgeText)
     }
 
     /** DESIGN 11: an install in progress, a ring around the greyed icon. */

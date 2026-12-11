@@ -123,7 +123,7 @@ dragged item uses y 8, blur 20, black 30%. In dark theme level 2 also gets a 1 p
 
 | Element | Pressed | Focused (keyboard, D-pad) | Hover (mouse, stylus) |
 |---|---|---|---|
-| Icon on wallpaper | scale 0.92 in 80 ms, icon darkened 18% (overlay clipped to the icon shape) | cell fill white 16% (`r-lg`) + 2 ring in `accent` with a 2 gap | cell fill white 12% (black 10% under dark text) |
+| Icon on wallpaper | scale 0.92 in 80 ms, icon darkened 18% (overlay clipped to the icon shape) | cell fill white 16% (`r-lg`) + 2 ring in the label colour (white, near-black under dark text; phase 11: an `accent` ring vanished on dark wallpapers) | cell fill white 12% (black 10% under dark text) |
 | Row in a menu, list or sheet | fill `on-surface` 12%, immediate | 2 inner ring `accent` | fill `on-surface` 8% |
 | Filled button | overlay `on-accent` 16% | 2 ring `on-surface`, 2 gap | overlay `on-accent` 8% |
 | Text or tonal button, chip | fill `accent` 16% | 2 ring `accent` | fill `accent` 8% |
@@ -154,7 +154,7 @@ exits; `ease-std` cubic-bezier(0.2, 0, 0, 1) for moves. Springs: `settle` stiffn
 
 | Transition | Motion | Duration and easing |
 |---|---|---|
-| App launch | Icon stays pressed; system clip-reveal from the icon's bounds (R15 decides the exact `ActivityOptions`) | system |
+| App launch | Icon stays pressed; the window scales up from the icon's bounds (`ActivityOptions.makeScaleUpAnimation`; R15: on API 35 the shell honours it, while clip-reveal played a centred default) | system |
 | Return to home | **None of ours.** The system owns it; home is fully drawn before its first frame. No fade, no scale | 0 |
 | Drawer open by drag | Follows the finger 1:1; progress = distance / (60% of height). Workspace scales 1 to 0.94 and fades out by progress 0.6; drawer rises from +30% of height and fades in by 0.3; scrim follows progress | release: `settle`; commits when progress > 0.4 or fling > 800 dp/s |
 | Drawer open or close by tap, Home or Back | Same choreography | open 300 `ease-out`; close 220 `ease-in`; predictive back scrubs it |

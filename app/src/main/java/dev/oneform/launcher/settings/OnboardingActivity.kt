@@ -106,7 +106,7 @@ private fun Onboarding(graph: AppGraph, finish: (removeTask: Boolean) -> Unit) {
     BackHandler(enabled = step > 0) { step-- }
     var importSummary by rememberSaveable { mutableStateOf<String?>(null) }
 
-    AnimatedContent(step, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) }, label = "onboarding") { st ->
+    AnimatedContent(step, transitionSpec = { fadeIn(tween(dev.oneform.launcher.ui.Motion.SETTINGS_NAV_MS)) togetherWith fadeOut(tween(dev.oneform.launcher.ui.Motion.SETTINGS_EXIT_FADE_MS)) }, label = "onboarding") { st ->
         when (st) {
             0 -> Welcome(
                 onPrimary = { step = 1 },

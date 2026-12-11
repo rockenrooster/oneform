@@ -112,4 +112,9 @@
     <string name="private_settings">Private space settings</string>
     <string name="private_not_on_home">Apps in your private space stay in the drawer</string>
     <string name="app_suspended">%1$s, paused</string>
+    <!-- Phase 11 -->
+    <string name="drawer_frequent">Frequent</string>
+    <string name="search_section_apps">Apps</string>
+    <string name="search_section_shortcuts">Shortcuts</string>
+    <string name="search_enter">Enter</string>
 </resources>

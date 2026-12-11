@@ -137,6 +137,7 @@ class DrawerView(
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) = syncRail()
         })
         addView(list, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateListClip() }
         rail.onSection = { i -> sectionStarts.getOrNull(i)?.let { layoutManager.scrollToPositionWithOffset(it, 0) } }
         addView(rail, LayoutParams(dp(130f).roundToInt(), LayoutParams.MATCH_PARENT, Gravity.END))
         buildField()
@@ -303,7 +304,20 @@ class DrawerView(
             insets.right + dp(Dimens.DRAWER_RAIL + Dimens.DRAWER_SIDE).roundToInt(), insets.bottom + dp(Dimens.DRAWER_SIDE).roundToInt(),
         )
         rail.setPadding(0, gridTop + dp(8f).roundToInt(), insets.right, insets.bottom + dp(16f).roundToInt())
+        // Scrolled rows end at the grid's top instead of passing behind the field and the status bar (phase 11 T1);
+        // at the bottom they still run under the navigation bar.
+        listClipTop = gridTop - dp(Dimens.DRAWER_GRID_GAP).roundToInt()
+        updateListClip()
         fieldBox.requestLayout()
+    }
+
+    private var listClipTop = 0
+    private val listClip = android.graphics.Rect()
+
+    private fun updateListClip() {
+        if (list.width == 0) return
+        listClip.set(0, listClipTop, list.width, list.height)
+        list.clipBounds = listClip
     }
 
     // ---- data --------------------------------------------------------------------------------------------------
@@ -402,7 +416,7 @@ class DrawerView(
         rows += DrawerRow.Divider
         val settings = host.privateSettings()
         if (p.quiet) {
-            rows += DrawerRow.Header(context.getString(R.string.private_space), context.getString(R.string.unlock), { host.setQuiet(p.user, false) }, null)
+            rows += DrawerRow.Header(context.getString(R.string.private_space), context.getString(R.string.unlock), { host.setQuiet(p.user, false) }, null, locked = true)
         } else {
             rows += DrawerRow.Header(context.getString(R.string.private_space), context.getString(R.string.private_lock), { host.setQuiet(p.user, true) }, settings)
             apps.filter { it.profile == dev.oneform.launcher.model.Profile.PRIVATE }.forEach { rows += DrawerRow.App(it) }
@@ -432,6 +446,7 @@ class DrawerView(
             val top = personal.filter { (usage[it.key]?.launches ?: 0) > 0 }
                 .sortedByDescending { usage[it.key]?.launches ?: 0 }.take(columns)
             if (top.isNotEmpty()) {
+                rows += DrawerRow.Label(context.getString(R.string.drawer_frequent))
                 top.forEach { rows += DrawerRow.App(it) }
                 rows += DrawerRow.Divider   // full width: always starts its own row
             }
@@ -470,12 +485,16 @@ class DrawerView(
         }
         val rows = ArrayList<DrawerRow>()
         val hits = r.rank(q, columns * 2)
+        // Sections as in mockup F07: "Apps", then "Shortcuts", each only when it has results.
+        if (hits.isNotEmpty()) rows += DrawerRow.Label(context.getString(R.string.search_section_apps))
         hits.forEachIndexed { i, h -> rows += DrawerRow.App(searchable[h.index], h.positions, best = i == 0) }
         lastResults = hits.map { searchable[it.index].label }
         val sIndex = shortcutIndex
         val sr = shortcutRanker
         if (sIndex != null && sr != null && settings.searchShortcuts) {
-            for (h in sr.rank(q, 4)) {
+            val shortcutHits = sr.rank(q, 4)
+            if (shortcutHits.isNotEmpty()) rows += DrawerRow.Label(context.getString(R.string.search_section_shortcuts))
+            for (h in shortcutHits) {
                 val (info, app) = sIndex[h.index]
                 rows += DrawerRow.Shortcut(info, app, null)
             }

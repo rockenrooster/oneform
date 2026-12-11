@@ -604,7 +604,7 @@ class LauncherModel(
     private fun scheduleRefresh() {
         // Coalesce bursts of package events (an update sends several).
         handler.removeCallbacks(refreshTask)
-        handler.postDelayed(refreshTask, 150)
+        handler.postDelayed(refreshTask, REFRESH_COALESCE_MS)
     }
 
     private fun refreshApps() {
@@ -1409,5 +1409,7 @@ class LauncherModel(
     private companion object {
         const val TAG = "OFModel"
         const val DAY_MS = 24 * 60 * 60 * 1000L
+        /** Package events arrive in bursts (an update sends several): one refresh after the last. Not motion. */
+        const val REFRESH_COALESCE_MS = 150L
     }
 }

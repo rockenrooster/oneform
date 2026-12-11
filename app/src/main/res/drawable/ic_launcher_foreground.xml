@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Temporary icon (final icon: phase 11): a 2 x 2 grid of rounded tiles inside the adaptive-icon safe zone. -->
+<!-- The launcher icon (final, phase 11): a 2 x 2 grid of rounded tiles inside the adaptive-icon safe zone; the same
+     shape is the monochrome layer for themed icons (two tiles at 60% give it two tones). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"

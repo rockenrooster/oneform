@@ -30,7 +30,9 @@ sealed class DrawerRow {
     data class Handoff(val web: Boolean, val query: String) : DrawerRow()
     data class Message(val text: String) : DrawerRow()
     /** A section title with an optional button (private space: Lock / Unlock) and a settings button (DESIGN 8, 11). */
-    class Header(val title: String, val action: String?, val onAction: (() -> Unit)?, val onSettings: (() -> Unit)?) : DrawerRow()
+    class Header(val title: String, val action: String?, val onAction: (() -> Unit)?, val onSettings: (() -> Unit)?, val locked: Boolean = false) : DrawerRow()
+    /** A small section label over a group of results or the frequent row (mockup F06, F07): `label-small`. */
+    data class Label(val text: String) : DrawerRow()
     /** One tonal button across the grid ("Turn on" for paused work apps, "Pause work apps"). */
     class Action(val text: String, val onClick: () -> Unit) : DrawerRow()
 
@@ -83,6 +85,7 @@ class AppsAdapter(
         is DrawerRow.Message -> MESSAGE
         is DrawerRow.Header -> HEADER
         is DrawerRow.Action -> ACTION
+        is DrawerRow.Label -> LABEL
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
@@ -115,12 +118,22 @@ class AppsAdapter(
                 minHeight = c.dp(56f).roundToInt()
                 layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             }
+            LABEL -> TextView(c).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, TypeScale.LABEL_SMALL)
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                setTextColor(palette.onSurfaceVariant)
+                setPadding(c.dp(12f).roundToInt(), c.dp(8f).roundToInt(), c.dp(12f).roundToInt(), c.dp(2f).roundToInt())
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                isAccessibilityHeading = true
+                layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
             HEADER -> LinearLayout(c).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = c.dp(56f).roundToInt()
                 setPadding(c.dp(12f).roundToInt(), c.dp(8f).roundToInt(), c.dp(4f).roundToInt(), 0)
                 addView(TextView(c).apply {
+                    compoundDrawablePadding = c.dp(12f).roundToInt()
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, TypeScale.BODY + 2f)
                     typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
                     setTextColor(palette.onSurface)
@@ -182,9 +195,16 @@ class AppsAdapter(
                 ((holder.itemView as LinearLayout).getChildAt(0) as ImageView)
                     .setImageDrawable(GlyphDrawable(GlyphDrawable.Glyph.SEARCH, c.dp(24f).roundToInt(), palette.onSurfaceVariant))
             }
+            is DrawerRow.Label -> ((holder as RowHolder).row as TextView).text = r.text
             is DrawerRow.Header -> {
                 val row = (holder as RowHolder).row as LinearLayout
-                (row.getChildAt(0) as TextView).text = r.title
+                (row.getChildAt(0) as TextView).apply {
+                    text = r.title
+                    val c = context
+                    val lock = if (r.locked) GlyphDrawable(GlyphDrawable.Glyph.LOCK, c.dp(20f).roundToInt(), palette.onSurfaceVariant)
+                        .apply { setBounds(0, 0, c.dp(20f).roundToInt(), c.dp(20f).roundToInt()) } else null
+                    setCompoundDrawablesRelative(lock, null, null, null)
+                }
                 row.getChildAt(1).apply {
                     visibility = if (r.onSettings != null) View.VISIBLE else View.GONE
                     setOnClickListener { r.onSettings?.invoke() }
@@ -245,6 +265,7 @@ class AppsAdapter(
         const val MESSAGE = 4
         const val HEADER = 5
         const val ACTION = 6
+        const val LABEL = 7
         private val ICONS = Any()
         private val BADGES = Any()
     }

@@ -22,7 +22,7 @@ class HomePreview(context: Context, private val graph: AppGraph, private val mod
     private val crop = RectF()
     private val listener: () -> Unit = {
         capture()
-        postDelayed(recapture, 320)   // after a grid change's 220 ms item moves
+        postDelayed(recapture, dev.oneform.launcher.ui.Motion.PREVIEW_RECAPTURE_MS)   // after a grid change's 220 ms item moves
     }
     private val recapture = Runnable { capture() }
 

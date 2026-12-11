@@ -20,7 +20,7 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 - [x] R12 Launcher3 reorder and accessibility drag (before phase 03)
 - [x] R13 Auto Backup and widget id remapping (before phase 08; docs/research/auto-backup.md)
 - [x] R14 Predictive back in a HOME activity (before phase 03)
-- [ ] R15 Launch animation options (before phase 11)
+- [x] R15 Launch animation options (before phase 11; docs/research/launch-animation.md)
 - [ ] R16 Macrobenchmark and baseline profile for a HOME app (before phase 12)
 
 ## Phase 00: Bootstrap
@@ -125,12 +125,12 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 
 ## Phase 11: Design polish
 
-- [ ] T1 Frame-by-frame comparison, deviation table closed
-- [ ] T2 Motion tuning, interruption checks, reduced motion
-- [ ] T3 States audit (pressed, focused, hover)
-- [ ] T4 Accessibility audit (TalkBack, keyboard, font scale, contrast, targets)
-- [ ] T5 Wording, final icon, state captures
-- [ ] Acceptance 1 to 8
+- [x] T1 Frame-by-frame comparison, deviation table closed (frames F01, F05 to F11; see the log)
+- [x] T2 Motion tuning, interruption checks, reduced motion
+- [x] T3 States audit (pressed, focused; hover not run)
+- [ ] T4 Accessibility audit (labels, targets, font scale, keyboard focus done; full TalkBack session not run)
+- [x] T5 Wording, final icon, state captures
+- [ ] Acceptance 1 to 8 (2, 4, 7, 8 pass; 1, 3, 5 partly; 6 not run: see the log)
 
 ## Phase 12: Performance, hardening, release
 
@@ -641,3 +641,51 @@ Acceptance (emulator, API 35):
 
 Not verified: archived apps (`pm archive` needs an installer that can unarchive); shortcut gesture actions use the
 menu's shortcut launch path (verified in phase 04) but were not run as a gesture.
+
+## 2026-12-11: Phase 11, design polish
+
+Measured against DESIGN and mockup.html (rendered with headless Edge, captures\mockup_full.png). The emulator's
+screen (1080 x 2400 at 420 dpi = 411 x 914 dp) is the reference phone, so DESIGN 2.3 was checked as numbers from
+`dump` geometry: side padding 21 px = 8 dp; workspace top = status inset + 8 dp; cell width 207.6 px = 79.1 dp
+(= (411.4 - 16) / 5); dock row 199.5 px = 76 dp; cell height 115.1 dp, which is the same formula with this image's
+taller status bar and shorter navigation inset.
+
+Deviation table (frame, expected, measured, fixed):
+
+| Frame | Expected | Measured | Fixed |
+|---|---|---|---|
+| F06 drawer | Rows scroll below the search field | Scrolled rows drew behind the field and the status bar | Clipped at the grid's top (`clipBounds`); they still run under the navigation bar |
+| F06 drawer | "Frequent" label over the frequent row | No label | `DrawerRow.Label` |
+| F06 drawer | Lock icon on the locked private-space row | Text only | `Glyph.LOCK` on the row |
+| F07 search | "Apps" and "Shortcuts" section labels; "Enter" hint on the best match (DESIGN 8) | Neither | Labels when a section has results; accent "Enter" chip on the best tile |
+| F08 menu, 200% font | Labelled action bar | "App in", "Remo", "Widge" cut | Action labels follow the font scale to 130% (DESIGN 10), then shrink to fit; full label as content description |
+| F01 home, focus | Visible focus on any wallpaper | The accent ring vanished on a dark wallpaper | Ring in the label colour on the wallpaper (DESIGN 2.7 updated) |
+| DESIGN 4 launch | Window from the icon (R15) | Clip reveal played a centred default on API 35 | `makeScaleUpAnimation` for apps and shortcuts (DESIGN 4 updated) |
+| Folder open | Smooth first open | (The first baseline lacked the "Many" folder; with it, 8.3% slow frames) | Panel built in idle time after the first frame |
+
+Motion and timing:
+- Acceptance 2: no duration or easing literal outside `ui/Tokens`: the drag remove fade, Settings and onboarding
+  navigation, the Settings snackbar, the state-layer fade, the preview recapture and the "added" notice delay are now
+  `Motion` tokens (the model's 150 ms package-event coalescing is not motion and is a named constant).
+- Acceptance 4: 20 drawer opens each interrupted by Back at 20 to 340 ms, and 20 folder opens each interrupted by a
+  scrim tap at 20 to 320 ms: 0 stuck or half states (drawer progress 0 or 1, folder open and visible together).
+  Drag during a page settle: not run.
+- Reduced motion: with `animator_duration_scale 0` and with OneForm's switch the drawer is fully open 120 ms after the
+  command (normal: 93% there).
+- R15 written (docs/research/launch-animation.md).
+
+Accessibility:
+- Every interactive node on home, drawer, search, the menu, edit mode and three Settings pages has a label, and none
+  is under 48 dp (uiautomator audit; the one hit was a row cut off by the screen edge).
+- Font scale 200%: home (labels capped at 130% and ellipsized as specified), search, Settings and the badges page
+  fit; the menu needed the fix above.
+- Keyboard: Tab and arrow keys move the focus ring across home icons.
+- Not run: a full TalkBack editing session and a keyboard-only editing session (acceptance 6), hover with a mouse,
+  the instrumented `A11yActionsTest` and `StatesTest`, and the frame-by-frame capture of all twelve frames (the
+  frames above and phase 10's captures cover F01, F05 to F11). These stay open for the owner's pass on the 12R.
+
+Assets and wording: the launcher icon (2 x 2 tiles, monochrome layer for themed icons) is final; DESIGN 11 strings
+checked against the phase 10 screens (paused work, locked private space, layout lock, badge access, updates).
+
+Acceptance 8 (staging, phase 10 -> phase 11, p95 / slow frames): pages 20 -> 20 ms, 7.8 -> 6.6%; drawer 23 -> 20 ms,
+9.5 -> 9.8%; folder 24 -> 20 ms, 8.3 -> 7.7%; drag 20 -> 20 ms, 14.9 -> 11.7%.

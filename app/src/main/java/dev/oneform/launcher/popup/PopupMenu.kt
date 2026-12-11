@@ -212,13 +212,22 @@ class PopupMenu(context: Context, private val dragLayer: DragLayer) : LinearLayo
         return row
     }
 
+    /**
+     * Action labels follow the font scale up to 130% (DESIGN 10, as icon labels), then shrink to fit their fifth of
+     * the 248 dp bar only when a word still doesn't fit (phase 11: at 200% "Uninstall" was cut). The full label stays
+     * the content description; the shortcut rows above follow the full scale.
+     */
     private fun actionButton(a: Action): View = TextView(context).apply {
         text = a.label
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, TypeScale.LABEL_SMALL)
+        contentDescription = a.label
+        val scale = resources.configuration.fontScale.coerceAtMost(TypeScale.LABEL_MAX_FONT_SCALE)
+        val maxPx = context.dp(TypeScale.LABEL_SMALL * scale)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, maxPx)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         setTextColor(palette.onSurface)
         gravity = Gravity.CENTER
-        setSingleLine()
+        maxLines = 1
+        setAutoSizeTextTypeUniformWithConfiguration(context.dp(8f).roundToInt(), maxPx.roundToInt().coerceAtLeast(context.dp(8f).roundToInt() + 1), 1, TypedValue.COMPLEX_UNIT_PX)
         val g = GlyphDrawable(a.glyph, dpi(20f), palette.onSurface).apply { setBounds(0, 0, dpi(20f), dpi(20f)) }
         setCompoundDrawablesRelative(null, g, null, null)
         compoundDrawablePadding = dpi(4f)

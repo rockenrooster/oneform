@@ -139,7 +139,7 @@ fun Modifier.ofState(
         hovered -> pressedAlpha * 2f / 3f
         else -> 0f
     }
-    val a by animateFloatAsState(target, if (pressed) snap() else tween(150), label = "state")
+    val a by animateFloatAsState(target, if (pressed) snap() else tween(dev.oneform.launcher.ui.Motion.STATE_FADE_MS), label = "state")
     return this
         .clip(shape)
         .background(base, shape)

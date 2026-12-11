@@ -104,6 +104,16 @@ class FolderView(context: Context, private val dragLayer: DragLayer, private val
         applyColors()
     }
 
+    /**
+     * Builds the panel ahead of the first open (phase 11: the first open measured 66% slow frames while it built the
+     * panel and its title field inside the animation). Called when home is idle after its first frame.
+     */
+    fun prepare() {
+        if (built) return
+        ensureBuilt()
+        panel.measure(MeasureSpec.makeMeasureSpec(dpi(360f), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+    }
+
     fun applyPalette(p: Palette) {
         palette = p
         if (built) applyColors()

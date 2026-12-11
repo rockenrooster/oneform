@@ -515,6 +515,8 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                     dragLayer.post {
                         views?.drawer?.finishBuild()
                         startUpdateWatch()
+                        // The folder panel, when the main thread is idle (phase 11: its first open was janky).
+                        android.os.Looper.myQueue().addIdleHandler { views?.folder?.prepare(); false }
                         wallpaperPages = -1
                         views?.let { updateWallpaperOffset(it.workspace.scrollX.toFloat() / it.workspace.width.coerceAtLeast(1)) }
                     }
@@ -1310,7 +1312,8 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         val loc = IntArray(2)
         view.getLocationOnScreen(loc)
         val bounds = Rect(r).apply { offset(loc[0], loc[1]) }
-        val opts = ActivityOptions.makeClipRevealAnimation(view, 0, 0, view.width, view.height)
+        // R15: the shell honours scale-up from the source view (clip-reveal played a centred default on API 35).
+        val opts = ActivityOptions.makeScaleUpAnimation(view, 0, 0, view.width, view.height)
         if (!graph.shortcutRepository.start(pkg, id, user, bounds, opts)) {
             Toast.makeText(this, R.string.app_not_available, Toast.LENGTH_SHORT).show()
         }
@@ -1593,7 +1596,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         val loc = IntArray(2)
         view.getLocationOnScreen(loc)
         val sourceBounds = Rect(iconRect).apply { offset(loc[0], loc[1]) }
-        val options = ActivityOptions.makeClipRevealAnimation(
+        val options = ActivityOptions.makeScaleUpAnimation(
             view, iconRect.left, iconRect.top, iconRect.width(), iconRect.height(),
         )
         try {
@@ -1668,7 +1671,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         resumed = true
         pendingAdded?.let { (title, id) ->
             pendingAdded = null
-            dragLayer.postDelayed({ showAutoAdded(title, id) }, 300)
+            dragLayer.postDelayed({ showAutoAdded(title, id) }, Motion.RESUME_NOTICE_DELAY_MS)
         }
         // PLAN M2: remember that OneForm is home (device-protected prefs; also fine before the unlock).
         graph.modelHandler.post { dev.oneform.launcher.boot.DefaultHomeMonitor.check(this, "resume") }
@@ -1752,6 +1755,9 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             forEachIcon(v) { icon -> if (icon.badge > 0) put((icon.item as? FolderItem)?.title?.let { "folder:$it" } ?: icon.key?.packageName ?: "?", icon.badge) }
         })
         out.put("suspended", JSONArray(suspendedKeys.map { it.packageName }))
+        out.put("folderOpen", v.folder.isOpen)
+        out.put("folderVisible", v.folder.visibility == View.VISIBLE)
+        out.put("homeAlpha", v.home.alpha.toDouble())
         out.put("profiles", JSONArray(v.drawer.profileSummary()))
         v.home.metrics?.let { m ->
             out.put("geom", JSONObject().apply {

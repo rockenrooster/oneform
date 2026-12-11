@@ -127,4 +127,17 @@ object Motion {
     const val SNACKBAR_MS = 5000L
     const val SNACKBAR_IN_MS = 180L
     const val SNACKBAR_OUT_MS = 120L
+    /** A notice for something that happened while home was away (new app placed) waits for the return to settle. */
+    const val RESUME_NOTICE_DELAY_MS = 300L
+
+    // Drop on Remove or Uninstall (DESIGN 6): the item shrinks and fades where it was dropped.
+    const val REMOVE_MS = 150L
+
+    // Settings and onboarding (DESIGN 4 "Settings navigation": platform shared axis)
+    const val SETTINGS_NAV_MS = 250
+    const val SETTINGS_EXIT_FADE_MS = 150
+    /** State layers fade out (DESIGN 2.7); in Compose, as an Int. */
+    const val STATE_FADE_MS = PRESS_OUT_MS.toInt()
+    /** The settings preview recaptures home after a grid change's item moves have ended. */
+    const val PREVIEW_RECAPTURE_MS = GRID_CHANGE_MS + 100
 }

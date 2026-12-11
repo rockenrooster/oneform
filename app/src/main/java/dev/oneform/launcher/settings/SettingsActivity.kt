@@ -84,6 +84,7 @@ import dev.oneform.launcher.data.Prefs
 import dev.oneform.launcher.data.Settings
 import dev.oneform.launcher.settings.SettingsIndex.Page
 import dev.oneform.launcher.ui.GlyphDrawable.Glyph
+import dev.oneform.launcher.ui.Motion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -174,8 +175,8 @@ private fun SettingsScreen(graph: AppGraph, resumeTick: Int) {
         targetState = page,
         transitionSpec = {
             val forward = targetState != null
-            (slideInHorizontally(tween(250)) { w -> if (forward) w / 5 else -w / 5 } + fadeIn(tween(250))) togetherWith
-                (slideOutHorizontally(tween(250)) { w -> if (forward) -w / 5 else w / 5 } + fadeOut(tween(150)))
+            (slideInHorizontally(tween(Motion.SETTINGS_NAV_MS)) { w -> if (forward) w / 5 else -w / 5 } + fadeIn(tween(Motion.SETTINGS_NAV_MS))) togetherWith
+                (slideOutHorizontally(tween(Motion.SETTINGS_NAV_MS)) { w -> if (forward) -w / 5 else w / 5 } + fadeOut(tween(Motion.SETTINGS_EXIT_FADE_MS)))
         },
         label = "settings-nav",
     ) { current ->
