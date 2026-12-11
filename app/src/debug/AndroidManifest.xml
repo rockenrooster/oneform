@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Scripted checks: adb shell am broadcast -n <pkg>/dev.oneform.launcher.DebugReceiver -a of.CMD -e cmd dump.
+             Debug and staging builds only. -->
+        <receiver
+            android:name="dev.oneform.launcher.DebugReceiver"
+            android:directBootAware="${directBootAware}"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="of.CMD" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
