@@ -28,10 +28,10 @@ import dev.oneform.launcher.ui.dp
  *
  * [onWallpaper]: labels are light (or dark) with a shadow; otherwise they sit on a panel in `on-surface`.
  */
-class IconView(context: Context, private val onWallpaper: Boolean) : View(context) {
+class IconView(context: Context, private val onWallpaper: Boolean) : View(context), ItemView {
     var key: ComponentKey? = null
         private set
-    var item: ItemInfo? = null
+    override var item: ItemInfo? = null
 
     private var icon: Bitmap? = null
     private var label: CharSequence = ""

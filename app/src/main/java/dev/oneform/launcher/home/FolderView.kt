@@ -66,6 +66,14 @@ class FolderView(context: Context, private val dragLayer: DragLayer, private val
 
     init {
         visibility = View.GONE
+    }
+
+    private var built = false
+
+    /** The panel's views are made on the first open, not at start (cold start: phase 05). */
+    private fun ensureBuilt() {
+        if (built) return
+        built = true
         scrim.setBackgroundColor(Palette.withAlpha(Color.BLACK, 0.32f))
         scrim.setOnClickListener { close(animate = true) }
         addView(scrim, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -93,10 +101,16 @@ class FolderView(context: Context, private val dragLayer: DragLayer, private val
         panel.addView(dots, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dpi(Dimens.INDICATOR_H)))
         pager.onPagePosition = { dots.position = it }
         addView(panel, LayoutParams(0, LayoutParams.WRAP_CONTENT))
+        applyColors()
     }
 
     fun applyPalette(p: Palette) {
         palette = p
+        if (built) applyColors()
+    }
+
+    private fun applyColors() {
+        val p = palette
         panel.background = GradientDrawable().apply {
             setColor(p.surfaceContainer)
             cornerRadius = context.dp(Dimens.R_XL)
@@ -115,6 +129,7 @@ class FolderView(context: Context, private val dragLayer: DragLayer, private val
     // ---- open / close ------------------------------------------------------------------------------------------
 
     fun open(f: FolderItem, from: View) {
+        ensureBuilt()
         anchor = from
         folder = f
         title.setText(f.title)

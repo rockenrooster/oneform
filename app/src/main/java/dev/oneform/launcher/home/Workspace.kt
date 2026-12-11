@@ -30,6 +30,9 @@ class Workspace(context: Context, private val router: GestureRouter) : ViewGroup
     /** Long-press and tap on empty space (edit mode enters on the first, selection clears on the second). */
     var onEmptyLongPress: (() -> Unit)? = null
     var onEmptyTap: (() -> Unit)? = null
+
+    /** A swipe that starts on a horizontally scrolling widget stays with the widget (DESIGN 5). */
+    var horizontalBlocked: () -> Boolean = { false }
     private var emptyDown = false
     private val longPressTask = Runnable { emptyDown = false; onEmptyLongPress?.invoke() }
 
@@ -114,7 +117,7 @@ class Workspace(context: Context, private val router: GestureRouter) : ViewGroup
                 return true
             }
         }
-        if (!tracking && router.decision == GestureRouter.Decision.HORIZONTAL) {
+        if (!tracking && router.decision == GestureRouter.Decision.HORIZONTAL && !horizontalBlocked()) {
             beginTracking(ev)
             return true
         }

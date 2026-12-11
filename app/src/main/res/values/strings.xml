@@ -51,4 +51,19 @@
     <string name="menu_widgets">Widgets</string>
     <string name="edit_label_title">Name</string>
     <string name="added_to_home">Added to home</string>
+    <string name="widget_error">Can\'t load widget</string>
+    <string name="widget_setup">Tap to set up</string>
+    <string name="widget_not_installed">App not installed</string>
+    <string name="widget_added">Added. Drag to move it.</string>
+    <string name="widget_not_added">Widget not added. Android needs your permission to add widgets.</string>
+    <string name="try_again">Try again</string>
+    <string name="widget_resize">Resize</string>
+    <string name="widget_reconfigure">Reconfigure</string>
+    <string name="widget_size">%1$d x %2$d</string>
+    <string name="widget_size_text">%1$s x %2$s</string>
+    <plurals name="widget_count">
+        <item quantity="one">%d widget</item>
+        <item quantity="other">%d widgets</item>
+    </plurals>
+    <string name="no_room_new_page">No room on this page. Added to a new page.</string>
 </resources>

@@ -38,6 +38,7 @@ class LauncherModel(
     private val serials: UserSerials,
     private val repo: () -> AppsRepository,
     private val shortcuts: () -> ShortcutRepository,
+    private val widgetHost: () -> dev.oneform.launcher.widgets.WidgetHost,
 ) {
     /** Main-thread callbacks. */
     interface Callbacks {
@@ -62,6 +63,7 @@ class LauncherModel(
     private var apps: List<AppEntry> = emptyList()
     private var launchable: Set<ComponentKey> = emptySet()
     private var loaded = false
+    private var widgetIdsCleaned = false
     private val refreshTask = Runnable { refreshApps() }
 
     /** The last settings snapshot, readable from any thread. */
@@ -185,7 +187,13 @@ class LauncherModel(
                 row.title ?: "", row.icon?.let { IconDb.decode(it) }, row.rank)
         }
         ItemRow.TYPE_FOLDER -> FolderItem(row.id, row.container, row.page, row.x, row.y, row.w, row.h, row.title ?: "")
-        else -> null   // widgets: phase 05
+        ItemRow.TYPE_WIDGET -> {
+            val cn = row.component?.let { ComponentName.unflattenFromString(it) }
+            val user = serials.user(row.user)
+            if (cn == null || user == null) null
+            else WidgetItem(row.id, row.container, row.page, row.x, row.y, row.w, row.h, row.widgetId, cn, user, row.restore)
+        }
+        else -> null
     }
 
     private fun ItemInfo.ranked(r: Int): ItemInfo = when (this) {
@@ -236,6 +244,29 @@ class LauncherModel(
             items.removeAll(gone.toSet())
             normalizeFolders()
             layoutChanged = true
+        }
+        // Widgets of uninstalled providers become "App not installed" placeholders; back again, "Tap to set up".
+        for (i in items.indices) {
+            val w = items[i] as? WidgetItem ?: continue
+            val installedNow = w.provider.packageName in installed
+            val next = when {
+                !installedNow -> w.restore or WidgetItem.RESTORE_NOT_INSTALLED
+                w.restore and WidgetItem.RESTORE_NOT_INSTALLED != 0 -> (w.restore and WidgetItem.RESTORE_NOT_INSTALLED.inv()) or WidgetItem.RESTORE_BIND
+                else -> w.restore
+            }
+            if (next != w.restore) {
+                itemDao.update(itemDao.loadAll().first { it.id == w.id }.copy(restore = next))
+                items[i] = w.copy(restore = next)
+                layoutChanged = true
+            }
+        }
+        if (!widgetIdsCleaned) {
+            widgetIdsCleaned = true
+            // Ids the host holds that no item references (a crash mid-flow, removed widgets) are freed once per load.
+            val used = items.filterIsInstance<WidgetItem>().map { it.appWidgetId }.toSet()
+            runCatching { widgetHost().appWidgetIds }.getOrNull()?.forEach { id ->
+                if (id !in used) runCatching { widgetHost().deleteAppWidgetId(id) }
+            }
         }
         // Shortcuts of uninstalled packages go too.
         val goneShortcuts = items.filter { it is ShortcutItem && it.packageName !in installed }
@@ -713,6 +744,52 @@ class LauncherModel(
             val withIcons = list.map { it to shortcuts().icon(it, size) }
             main.post { onResult(withIcons) }
         }
+
+    // ---- widgets (phase 05) -------------------------------------------------------------------------------------
+
+    /**
+     * Adds a bound widget. [page] and [rect] null: the first free area on [currentPage], else a new page at the end
+     * (DESIGN 7). [replaceItemId] >= 0: a placeholder that was set up gets the new id. [onDone] gets the page.
+     */
+    fun addWidget(
+        appWidgetId: Int, provider: ComponentName, user: android.os.UserHandle, page: Int?, rect: dev.oneform.launcher.core.grid.CellRect?,
+        w: Int, h: Int, currentPage: Int, replaceItemId: Long, onDone: (Int) -> Unit,
+    ) = handler.post {
+        if (!loaded) load()
+        if (replaceItemId >= 0) {
+            val old = items.firstOrNull { it.id == replaceItemId } as? WidgetItem
+            if (old != null) {
+                itemDao.update(itemDao.loadAll().first { it.id == old.id }.copy(widgetId = appWidgetId, restore = 0))
+                loadItems()
+                post { it.bindLayout(visibleLayout(), complete = true) }
+                main.post { onDone(old.page) }
+                return@post
+            }
+        }
+        val (p, r) = if (page != null && rect != null) page to rect else {
+            val occ = dev.oneform.launcher.core.grid.Occupancy.of(settings.cols * 2, settings.rows * 2,
+                items.filter { it.container == ItemInfo.CONTAINER_WORKSPACE && it.page == currentPage }.map { it.rect })
+            occ.firstFree(w, h, settings.step)?.let { currentPage to it } ?: (pageCount to dev.oneform.launcher.core.grid.CellRect(0, 0, w, h))
+        }
+        itemDao.insert(ItemRow(
+            type = ItemRow.TYPE_WIDGET, container = ItemInfo.CONTAINER_WORKSPACE, page = p, x = r.x, y = r.y,
+            w = r.w, h = r.h, user = serials.serial(user), component = provider.flattenToString(),
+            packageName = provider.packageName, widgetId = appWidgetId,
+        ))
+        loadItems()
+        post { it.bindLayout(visibleLayout(), complete = true) }
+        main.post { onDone(p) }
+    }
+
+    /** A widget's new size and position after a resize (other items never move). */
+    fun resizeItem(id: Long, r: dev.oneform.launcher.core.grid.CellRect) = handler.post {
+        val i = items.indexOfFirst { it.id == id }
+        if (i < 0) return@post
+        val old = items[i]
+        itemDao.updatePosition(id, old.container, old.page, r.x, r.y, r.w, r.h, 0)
+        items[i] = old.moved(old.container, old.page, r.x, r.y, r.w, r.h)
+        post { it.bindLayout(visibleLayout(), complete = true) }
+    }
 
     // ---- debug commands (scripts\device.ps1) -------------------------------------------------------------------
 

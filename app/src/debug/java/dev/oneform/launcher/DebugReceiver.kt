@@ -34,6 +34,17 @@ class DebugReceiver : BroadcastReceiver() {
                 state.put("started", cmd)
             }
             "pin_callback" -> state.put("pinAccepted", true)
+            "pin_widget" -> {
+                val cb = android.app.PendingIntent.getBroadcast(
+                    context, 1, Intent(context, DebugReceiver::class.java).setAction("of.CMD").putExtra("cmd", "pin_callback"),
+                    android.app.PendingIntent.FLAG_IMMUTABLE,
+                )
+                val ok = android.appwidget.AppWidgetManager.getInstance(context).requestPinAppWidget(
+                    android.content.ComponentName(context, DebugWidgetProvider::class.java), null, cb,
+                )
+                state.put("requested", ok)
+            }
+            "widget_cancel_next" -> { DebugWidgetConfigureActivity.cancelNext = true; state.put("cancelNext", true) }
             else -> {
                 val home = graph.home?.get()
                 if (home == null || !home.debugCommand(cmd, intent)) state.put("error", "unknown or unavailable: $cmd")

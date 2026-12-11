@@ -16,5 +16,17 @@
             android:excludeFromRecents="true"
             android:exported="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <receiver android:name="dev.oneform.launcher.DebugWidgetProvider" android:exported="true" android:label="Debug widget">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/debug_widget_info" />
+        </receiver>
+        <receiver android:name="dev.oneform.launcher.DebugConfigWidgetProvider" android:exported="true" android:label="Debug widget (configure)">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/debug_widget_config_info" />
+        </receiver>
+        <activity android:name="dev.oneform.launcher.DebugWidgetConfigureActivity" android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
+        </activity>
     </application>
 </manifest>

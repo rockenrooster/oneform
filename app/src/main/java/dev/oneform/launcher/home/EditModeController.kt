@@ -52,6 +52,7 @@ class EditModeController(
         fun setDefaultPage(page: Int)
         fun deletePage(page: Int)
         fun openWallpaper()
+        fun openWidgets()
         fun openSettings()
         /** Shows the layout as it would be with these values; returns how many items would move. */
         fun previewGrid(cols: Int, rows: Int, iconScale: Float, subgrid: Boolean): Int
@@ -95,8 +96,17 @@ class EditModeController(
     private fun dp(v: Float) = context.dp(v)
     private fun dpi(v: Float) = context.dp(v).roundToInt()
 
+    private var built = false
+
+    /** Stores the palette; the tray, grid panel and chip are built on the first [enter] (cold start: phase 05). */
     fun applyPalette(p: Palette) {
         palette = p
+        built = false
+    }
+
+    private fun ensureBuilt() {
+        if (built) return
+        built = true
         buildTray()
         buildGridPanel()
         buildSelectionChip()
@@ -111,6 +121,7 @@ class EditModeController(
 
     fun enter() {
         if (active) return
+        ensureBuilt()
         active = true
         if (tray.parent == null) {
             val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -292,7 +303,7 @@ class EditModeController(
                 marginStart = dpi(4f); marginEnd = dpi(4f)
             })
         }
-        button(Glyph.WIDGETS, R.string.edit_widgets, enabled = false) {}   // phase 05
+        button(Glyph.WIDGETS, R.string.edit_widgets) { host.openWidgets() }
         button(Glyph.WALLPAPER, R.string.edit_wallpaper) { host.openWallpaper() }
         button(Glyph.GRID, R.string.edit_grid) { openGrid() }
         button(Glyph.SETTINGS, R.string.edit_settings) { host.openSettings() }

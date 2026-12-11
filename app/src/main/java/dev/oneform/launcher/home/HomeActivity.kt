@@ -25,6 +25,14 @@ import dev.oneform.launcher.model.FolderItem
 import dev.oneform.launcher.model.ShortcutItem
 import dev.oneform.launcher.popup.PopupMenu
 import dev.oneform.launcher.ui.GlyphDrawable
+import dev.oneform.launcher.core.grid.WidgetSpans
+import dev.oneform.launcher.model.WidgetItem
+import dev.oneform.launcher.widgets.WidgetFlow
+import dev.oneform.launcher.widgets.WidgetHostView
+import dev.oneform.launcher.widgets.WidgetPicker
+import dev.oneform.launcher.widgets.WidgetPlaceholderView
+import dev.oneform.launcher.widgets.WidgetResizeFrame
+import dev.oneform.launcher.widgets.WidgetSizes
 import dev.oneform.launcher.ui.dp
 import android.graphics.Rect
 import android.os.Bundle
@@ -66,6 +74,18 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     private var firstResume = true
     private var fullyDrawnReported = false
     private var keepPage = -1
+    private var started = false
+    private var widgetsListening = false
+
+    /**
+     * Widget updates start after the first frame (cold start) or at onStart (return home): `startListening` is IPC and
+     * delivers every pending update, so it never sits in front of the first frame.
+     */
+    private fun startWidgetListening(v: Views) {
+        if (widgetsListening || !started || views !== v) return
+        widgetsListening = true
+        runCatching { graph.widgetHost.startListening() }
+    }
     private var drawGate: ViewTreeObserver.OnPreDrawListener? = null
 
     /** Everything that exists only after the unlock. */
@@ -92,6 +112,11 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         lateinit var access: AccessibleMove
         lateinit var folder: FolderView
         lateinit var popup: PopupMenu
+        lateinit var flow: WidgetFlow
+        lateinit var picker: WidgetPicker
+        lateinit var resize: WidgetResizeFrame
+        /** Widget views waiting for creation after the first frame (one per frame, PLAN 6.7). */
+        val pendingWidgets = ArrayDeque<WidgetItem>()
         /** While the grid panel previews: the real layout and settings to return to. */
         var committedLayout: HomeLayout? = null
         var committedSettings: Settings? = null
@@ -151,6 +176,27 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             override fun onClosed() = updateOverlayBack()
         }).apply { applyPalette(palette) }
         dragLayer.addView(folderView, FrameLayout.LayoutParams(match))
+        lateinit var vRef: Views
+        val picker = WidgetPicker(this, dragLayer, graph.modelHandler, object : WidgetPicker.Host {
+            override fun providers() = runCatching {
+                android.appwidget.AppWidgetManager.getInstance(this@HomeActivity).getInstalledProvidersForProfile(android.os.Process.myUserHandle())
+            }.getOrDefault(emptyList())
+            override fun spans(info: android.appwidget.AppWidgetProviderInfo) = home.metrics?.let { WidgetSizes.spans(info, it) }
+            override fun add(info: android.appwidget.AppWidgetProviderInfo) {
+                val sp = spans(info) ?: return
+                vRef.picker.close()
+                vRef.flow.start(info, null, null, sp.w, sp.h)
+            }
+            override fun drag(info: android.appwidget.AppWidgetProviderInfo, card: View, bounds: RectF, preview: android.graphics.drawable.Drawable?) {
+                val sp = spans(info) ?: return
+                vRef.picker.close()
+                vRef.drag.startDrag(card, bounds, { c, dst ->
+                    preview?.let { it.setBounds(dst.left.toInt(), dst.top.toInt(), dst.right.toInt(), dst.bottom.toInt()); it.draw(c) }
+                }, null, DragController.NewItem.Widget(info, sp.w, sp.h))
+            }
+            override fun onClosed() = updateOverlayBack()
+        }).apply { applyStyle(palette, dragLayer.insets) }
+        dragLayer.addView(picker, FrameLayout.LayoutParams(match))
         dragLayer.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         dragLayer.addView(snackbar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
 
@@ -172,6 +218,30 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         v.drag = DragController(dragLayer, workspace, dock, bar, DragHost(v))
         v.edit = EditModeController(this, dragLayer, home, EditHost(v)).apply { applyPalette(palette) }
         v.folder = folderView
+        vRef = v
+        v.picker = picker
+        v.flow = WidgetFlow(this, { graph.widgetHost }) { pending, ok -> onWidgetFlowDone(v, pending, ok) }
+        v.resize = WidgetResizeFrame(this, dragLayer, object : WidgetResizeFrame.Host {
+            override fun cellOf(item: WidgetItem): CellLayout? = v.workspace.pages.getOrNull(item.page)
+            override fun others(item: WidgetItem) = (v.layout?.items ?: emptyList())
+                .filter { it.container == ItemInfo.CONTAINER_WORKSPACE && it.page == item.page && it.id != item.id }.map { it.rect }
+            override val step: Int get() = v.settings.step
+            override fun limits(item: WidgetItem): WidgetSpans.Spans? {
+                val info = android.appwidget.AppWidgetManager.getInstance(this@HomeActivity).getAppWidgetInfo(item.appWidgetId) ?: return null
+                val m = v.home.metrics ?: return null
+                return WidgetSizes.spans(info, m).let { if (v.settings.subgrid) it else it.copy(minW = (it.minW + 1) / 2 * 2, minH = (it.minH + 1) / 2 * 2) }
+            }
+            override fun preview(item: WidgetItem, r: CellRect) {
+                val view = DragHost(v).findView(item.id) ?: return
+                (view.layoutParams as? CellLayout.LayoutParams)?.let { it.x = r.x; it.y = r.y; it.w = r.w; it.h = r.h }
+                view.requestLayout()
+                val m = v.home.metrics
+                if (view is WidgetHostView && m != null) WidgetSizes.update(view, r.w, r.h, m)
+            }
+            override fun commit(item: WidgetItem, r: CellRect) { graph.model.resizeItem(item.id, r) }
+            override fun onClosed() = updateOverlayBack()
+        }).apply { applyPalette(palette) }
+        dragLayer.addView(v.resize, FrameLayout.LayoutParams(match))
         v.popup = PopupMenu(this, dragLayer).apply {
             applyPalette(palette, dragLayer.insets)
             onDismissed = { updateOverlayBack() }
@@ -190,7 +260,10 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             if (v.state.state == StateController.State.HOME && v.state.progress == 0f && !v.edit.active) v.edit.enter()
         }
         workspace.onEmptyTap = { if (v.edit.active) v.edit.deselect() }
-        state.drawerBlocked = { v.edit.active }
+        state.drawerBlocked = {
+            v.edit.active || widgetScrollsAt(v, dragLayer.router.downX, dragLayer.router.downY, vertical = true)
+        }
+        workspace.horizontalBlocked = { widgetScrollsAt(v, dragLayer.router.downX, dragLayer.router.downY, vertical = false) }
         state.onTapOutside = { if (v.edit.active) v.edit.exit() }
         dragLayer.onPinchIn = {
             if (v.state.state == StateController.State.HOME && v.state.progress == 0f && !v.edit.active) v.edit.enter()
@@ -273,20 +346,26 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         for (p in pages) p.setGrid(s.cols, s.rows)
 
         // Item views are reused by id, so a rebind moves views instead of recreating them.
-        val existing = HashMap<Long, IconView>()
+        val existing = HashMap<Long, View>()
         fun collect(group: ViewGroup) {
             for (i in 0 until group.childCount) {
-                val child = group.getChildAt(i) as? IconView ?: continue
-                child.item?.let { existing[it.id] = child }
+                val child = group.getChildAt(i)
+                (child as? ItemView)?.item?.let { existing[it.id] = child }
             }
         }
         v.workspace.pages.forEach(::collect)
         collect(v.dock)
 
         for (item in layout.items) {
-            if (item !is AppItem && item !is ShortcutItem && item !is FolderItem) continue
             val parent: CellLayout = if (item.inDock) v.dock else pages.getOrNull(item.page) ?: continue
-            val view = itemView(existing.remove(item.id), item, onWallpaper = true)
+            val old = existing.remove(item.id)
+            val view: View = when (item) {
+                is WidgetItem -> widgetView(v, old, item, defer = firstBind)
+                is AppItem, is ShortcutItem, is FolderItem -> itemView(old as? IconView, item, onWallpaper = true)
+                else -> continue
+            }
+            // A placeholder replaced by the live widget (or the reverse) must leave its parent.
+            if (old != null && old !== view) (old.parent as? ViewGroup)?.removeView(old)
             val lp = CellLayout.LayoutParams(item.x, if (item.inDock) 0 else item.y, item.w, if (item.inDock) 2 else item.h)
             if (view.parent !== parent) {
                 (view.parent as? ViewGroup)?.removeView(view)
@@ -297,6 +376,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         }
         for (stale in existing.values) (stale.parent as? ViewGroup)?.removeView(stale)
         if (v.folder.isOpen) v.folder.update(layout.items.firstOrNull { it.id == v.folder.folder?.id } as? FolderItem)
+        if (firstBind) dragLayer.postOnAnimation { if (v.pendingWidgets.isNotEmpty()) createNextWidget(v) else startWidgetListening(v) }
 
         if (pages != v.workspace.pages) {
             val page = if (keepPage >= 0) keepPage else if (firstBind) s.defaultPage else v.workspace.currentPage
@@ -434,6 +514,12 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             }
         }
 
+        override fun openWidgets() {
+            v.picker.applyStyle(v.palette, dragLayer.insets)
+            v.picker.open()
+            updateOverlayBack()
+        }
+
         override fun openSettings() {
             startActivity(Intent(this@HomeActivity, dev.oneform.launcher.settings.SettingsActivity::class.java))
         }
@@ -483,6 +569,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         }
 
         override fun onEditModeChanged(active: Boolean) {
+            for (p in v.workspace.pages) for (i in 0 until p.childCount) (p.getChildAt(i) as? WidgetHostView)?.interceptTaps = active
             // The snackbar sits above the tray while edit mode is open.
             val lp = v.snackbar.layoutParams as FrameLayout.LayoutParams
             lp.bottomMargin = dragLayer.insets.bottom + dp(16f).toInt() + if (active) dp(96f).toInt() else 0
@@ -560,12 +647,171 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                     view.bindFolder(folderLabel(item), previews(item))
                     view.contentDescription = getString(R.string.folder_items, folderLabel(item), item.children.size)
                 }
+                is WidgetItem -> Unit
             }
         }
         return view
     }
 
-    private fun findViewForItem(v: Views, id: Long): IconView? = DragHost(v).findView(id)
+    private fun findViewForItem(v: Views, id: Long): IconView? = DragHost(v).findView(id) as? IconView
+
+    // ---- widgets (phase 05) -------------------------------------------------------------------------------------
+
+    /** A widget's view: the live widget, or a placeholder (setup needed, app missing, or creation deferred). */
+    private fun widgetView(v: Views, existing: View?, item: WidgetItem, defer: Boolean): View {
+        if (defer && item.restore == 0) {
+            // Cold start: no provider lookup before the first frame; the live view replaces this after it.
+            v.pendingWidgets += item
+            return (existing as? WidgetPlaceholderView ?: WidgetPlaceholderView(this)).also { it.bind(item, null, "", v.palette) }
+        }
+        val info = if (item.restore == 0) runCatching {
+            android.appwidget.AppWidgetManager.getInstance(this).getAppWidgetInfo(item.appWidgetId)
+        }.getOrNull() else null
+        if (info != null) {
+            if (existing is WidgetHostView && existing.appWidgetId == item.appWidgetId) {
+                existing.item = item
+                v.home.metrics?.let { WidgetSizes.update(existing, item.w, item.h, it) }
+                return existing
+            }
+            return createWidgetView(v, item, info)
+        }
+        val holder = (existing as? WidgetPlaceholderView) ?: WidgetPlaceholderView(this).also { ph ->
+            ph.setOnClickListener { (ph.item as? WidgetItem)?.let { onPlaceholderClick(v, it) } }
+            ph.setOnLongClickListener { (ph.item as? WidgetItem)?.let { startWidgetDrag(v, ph, it) }; true }
+        }
+        val icon = graph.iconLoader.peek(ComponentKey(item.provider, item.user))
+            ?: runCatching { (packageManager.getApplicationIcon(item.provider.packageName) as? android.graphics.drawable.BitmapDrawable)?.bitmap }.getOrNull()
+        val text = when {
+            info != null -> ""
+            item.restore and WidgetItem.RESTORE_NOT_INSTALLED != 0 -> getString(R.string.widget_not_installed)
+            else -> getString(R.string.widget_setup)
+        }
+        holder.bind(item, icon, text, v.palette)
+        return holder
+    }
+
+    private fun createWidgetView(v: Views, item: WidgetItem, info: android.appwidget.AppWidgetProviderInfo): WidgetHostView {
+        val view = graph.widgetHost.createView(this, item.appWidgetId, info) as WidgetHostView
+        view.item = item
+        view.setOnLongClickListener { (view.item as? WidgetItem)?.let { startWidgetDrag(v, view, it) }; true }
+        view.interceptTaps = v.edit.active
+        view.setOnClickListener { (view.item as? WidgetItem)?.let { if (v.edit.active) openResize(v, it) } }
+        v.home.metrics?.let { WidgetSizes.update(view, item.w, item.h, it) }
+        return view
+    }
+
+    /** Deferred widget creation: one per frame after the first frame (cold start). */
+    private fun createNextWidget(v: Views) {
+        if (views !== v) return
+        startWidgetListening(v)
+        val item = v.pendingWidgets.removeFirstOrNull() ?: return
+        val holder = DragHost(v).findView(item.id)
+        if (holder is WidgetHostView) {   // a later bind already created it
+            if (v.pendingWidgets.isNotEmpty()) dragLayer.postOnAnimation { createNextWidget(v) }
+            return
+        }
+        val info = runCatching { android.appwidget.AppWidgetManager.getInstance(this).getAppWidgetInfo(item.appWidgetId) }.getOrNull()
+        val parent = holder?.parent as? CellLayout
+        if (info != null && parent != null) {
+            val lp = holder.layoutParams
+            parent.removeView(holder)
+            parent.addView(createWidgetView(v, item, info), lp)
+        }
+        if (v.pendingWidgets.isNotEmpty()) dragLayer.postOnAnimation { createNextWidget(v) }
+    }
+
+    private fun startWidgetDrag(v: Views, view: View, item: WidgetItem) {
+        if (v.drag.isDragging) return
+        v.popup.dismiss(animate = false)
+        val bounds = RectF(0f, 0f, view.width.toFloat(), view.height.toFloat())
+        v.drag.startDrag(view, bounds, { c, dst ->
+            val save = c.save()
+            c.translate(dst.left, dst.top)
+            c.scale(dst.width() / view.width.coerceAtLeast(1), dst.height() / view.height.coerceAtLeast(1))
+            view.draw(c)
+            c.restoreToCount(save)
+        }, item, null)
+        if (!v.edit.active) {
+            val r = RectF(0f, 0f, view.width.toFloat(), view.height.toFloat())
+            dragLayer.mapFromDescendant(view, r)
+            val actions = ArrayList<PopupMenu.Action>()
+            actions += PopupMenu.Action(GlyphDrawable.Glyph.GRID, getString(R.string.widget_resize)) {
+                v.popup.dismiss()
+                openResize(v, item)
+            }
+            val info = runCatching { android.appwidget.AppWidgetManager.getInstance(this).getAppWidgetInfo(item.appWidgetId) }.getOrNull()
+            if (info != null && info.configure != null &&
+                info.widgetFeatures and android.appwidget.AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE != 0
+            ) actions += PopupMenu.Action(GlyphDrawable.Glyph.SETTINGS, getString(R.string.widget_reconfigure)) {
+                v.popup.dismiss()
+                v.flow.reconfigure(item.appWidgetId)
+            }
+            actions += PopupMenu.Action(GlyphDrawable.Glyph.CLOSE, getString(R.string.drop_remove)) {
+                v.popup.dismiss()
+                DragHost(v).removeItem(item)
+            }
+            v.popup.applyPalette(v.palette, dragLayer.insets)
+            v.popup.show(r, actions)
+            updateOverlayBack()
+        }
+    }
+
+    private fun openResize(v: Views, item: WidgetItem) {
+        v.edit.deselect()
+        v.resize.open(item)
+        updateOverlayBack()
+    }
+
+    private fun onPlaceholderClick(v: Views, item: WidgetItem) {
+        if (item.restore and WidgetItem.RESTORE_NOT_INSTALLED != 0) return
+        val info = android.appwidget.AppWidgetManager.getInstance(this).getInstalledProvidersForProfile(item.user)
+            .firstOrNull { it.provider == item.provider } ?: return
+        v.flow.start(info, item.page, item.rect, item.w, item.h, itemId = item.id)
+    }
+
+    private fun onWidgetFlowDone(v: Views, p: WidgetFlow.Pending, ok: Boolean) {
+        if (!ok) {
+            v.snackbar.show(getString(R.string.widget_not_added), getString(R.string.try_again)) {
+                v.flow.start(p.info, p.page, p.rect, p.w, p.h, p.itemId)
+            }
+            return
+        }
+        graph.model.addWidget(p.appWidgetId, p.info.provider, p.info.profile, p.page, p.rect, p.w, p.h,
+            v.workspace.currentPage, p.itemId) { page ->
+            if (p.rect == null && p.itemId < 0) {
+                if (page != v.workspace.currentPage) v.workspace.snapToPage(page, animate = true)
+                v.snackbar.show(getString(if (page == v.workspace.currentPage) R.string.widget_added else R.string.no_room_new_page))
+            }
+        }
+    }
+
+    /** Does a scrollable view inside a widget sit under ([x], [y])? Then that widget keeps the swipe (DESIGN 5). */
+    private fun widgetScrollsAt(v: Views, x: Float, y: Float, vertical: Boolean): Boolean {
+        val page = v.workspace.pages.getOrNull(v.workspace.currentPage) ?: return false
+        for (i in 0 until page.childCount) {
+            val w = page.getChildAt(i) as? WidgetHostView ?: continue
+            val pt = floatArrayOf(x, y)
+            dragLayer.mapToDescendant(w, pt)
+            if (pt[0] < 0 || pt[1] < 0 || pt[0] > w.width || pt[1] > w.height) continue
+            return scrollsAt(w, pt[0], pt[1], vertical)
+        }
+        return false
+    }
+
+    private fun scrollsAt(view: View, x: Float, y: Float, vertical: Boolean): Boolean {
+        val can = if (vertical) view.canScrollVertically(1) || view.canScrollVertically(-1)
+        else view.canScrollHorizontally(1) || view.canScrollHorizontally(-1)
+        if (can) return true
+        if (view !is ViewGroup) return false
+        for (i in view.childCount - 1 downTo 0) {
+            val c = view.getChildAt(i)
+            if (c.visibility != View.VISIBLE) continue
+            val cx = x + view.scrollX - c.left
+            val cy = y + view.scrollY - c.top
+            if (cx >= 0 && cy >= 0 && cx < c.width && cy < c.height) return scrollsAt(c, cx, cy, vertical)
+        }
+        return false
+    }
 
     private fun folderLabel(f: FolderItem) = f.title.ifEmpty { getString(R.string.folder_hint) }
 
@@ -633,6 +879,16 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             v.popup.dismiss()
             DragHost(v).removeItem(item)
         }
+        if (pkg != null && item !is ShortcutItem && runCatching {
+                android.appwidget.AppWidgetManager.getInstance(this).getInstalledProvidersForProfile(android.os.Process.myUserHandle())
+                    .any { it.provider.packageName == pkg }
+            }.getOrDefault(false)
+        ) actions += PopupMenu.Action(GlyphDrawable.Glyph.WIDGETS, getString(R.string.menu_widgets)) {
+            v.popup.dismiss()
+            v.picker.applyStyle(v.palette, dragLayer.insets)
+            v.picker.open(pkg)
+            updateOverlayBack()
+        }
         if (pkg != null && item !is ShortcutItem && DragHost(v).canUninstall(pkg)) {
             actions += PopupMenu.Action(GlyphDrawable.Glyph.TRASH, getString(R.string.drop_uninstall)) {
                 v.popup.dismiss()
@@ -686,7 +942,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     private fun updateOverlayBack() {
         val v = views ?: return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val needed = v.popup.isShowing || v.folder.isOpen
+        val needed = v.popup.isShowing || v.folder.isOpen || v.picker.isOpen || v.resize.isOpen
         if (needed && overlayBack == null) {
             val cb = OnBackInvokedCallback { closeOverlay(v) }
             overlayBack = cb
@@ -698,6 +954,8 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     }
 
     private fun closeOverlay(v: Views): Boolean = when {
+        v.resize.isOpen -> { v.resize.close(); true }
+        v.picker.isOpen -> { v.picker.close(); true }
         v.popup.isShowing -> { v.popup.dismiss(); true }
         v.folder.isOpen -> { v.folder.close(animate = true); true }
         else -> false
@@ -707,11 +965,11 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         override val settings: Settings get() = v.settings
         override val layout: HomeLayout? get() = v.layout
 
-        override fun findView(id: Long): IconView? {
-            fun inGroup(g: ViewGroup): IconView? {
+        override fun findView(id: Long): View? {
+            fun inGroup(g: ViewGroup): View? {
                 for (i in 0 until g.childCount) {
-                    val c = g.getChildAt(i) as? IconView ?: continue
-                    if (c.item?.id == id) return c
+                    val c = g.getChildAt(i)
+                    if ((c as? ItemView)?.item?.id == id) return c
                 }
                 return null
             }
@@ -751,6 +1009,10 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             if (!v.edit.active) v.home.setDragShrink(true, v.bar.barHeight)
         }
 
+        override fun commitAddWidget(info: android.appwidget.AppWidgetProviderInfo, page: Int, rect: CellRect) {
+            v.flow.start(info, page, rect, rect.w, rect.h)
+        }
+
         override fun commitFolderDrop(targetId: Long, incoming: LauncherModel.Incoming) { graph.model.folderDrop(targetId, incoming) }
 
         override fun commitFolderReorder(incoming: LauncherModel.Incoming, rank: Int) {
@@ -778,7 +1040,15 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             v.indicator.pageCount = v.workspace.pageCount
         }
 
-        override fun commitMoves(moves: List<LauncherModel.ItemMove>) { graph.model.moveItems(moves) }
+        override fun commitMoves(moves: List<LauncherModel.ItemMove>) {
+            graph.model.moveItems(moves)
+            // DESIGN 7: a widget that was just dropped shows its resize frame.
+            val w = moves.lastOrNull()?.let { m -> v.layout?.items?.firstOrNull { it.id == m.id } } as? WidgetItem
+            if (w != null && moves.last().container == ItemInfo.CONTAINER_WORKSPACE) {
+                val moved = w.copy(page = moves.last().page, x = moves.last().x, y = moves.last().y)
+                dragLayer.postDelayed({ if (views === v && !v.drag.isDragging) openResize(v, moved) }, Motion.DROP_MS + 60)
+            }
+        }
 
         override fun commitAdd(
             entry: AppEntry, container: Int, page: Int, x: Int, y: Int, displaced: List<LauncherModel.ItemMove>,
@@ -849,6 +1119,25 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             }
             if (v.edit.active) v.edit.exit() else v.state.onHomeIntent(alreadyOnHome)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        started = true
+        views?.let { if (it.bound) startWidgetListening(it) }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        started = false
+        if (widgetsListening) runCatching { graph.widgetHost.stopListening() }
+        widgetsListening = false
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        views?.flow?.onActivityResult(requestCode, resultCode)
     }
 
     override fun onResume() {
@@ -924,7 +1213,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 arr.put(JSONObject().apply {
                     put("id", item.id); put("c", item.container); put("p", item.page)
                     put("x", item.x); put("y", item.y); put("w", item.w); put("h", item.h)
-                    put("k", when (item) { is AppItem -> "AppItem"; is ShortcutItem -> "ShortcutItem"; is FolderItem -> "FolderItem"; else -> "Other" })
+                    put("k", when (item) { is AppItem -> "AppItem"; is ShortcutItem -> "ShortcutItem"; is FolderItem -> "FolderItem"; is WidgetItem -> "WidgetItem"; else -> "Other" })
                     when (item) {
                         is AppItem -> put("t", item.title)
                         is ShortcutItem -> put("t", item.title)
@@ -953,6 +1242,17 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             )
             "clear_layout" -> graph.model.debugClearLayout()
             "make_folder" -> graph.model.debugFolder(intent.getIntExtra("n", 20))
+            "add_widget" -> {
+                val cls = intent.getStringExtra("provider") ?: return false
+                val info = android.appwidget.AppWidgetManager.getInstance(this).getInstalledProvidersForProfile(android.os.Process.myUserHandle())
+                    .firstOrNull { it.provider.flattenToShortString() == cls || it.provider.className.endsWith(cls) } ?: return false
+                val sp = v.home.metrics?.let { WidgetSizes.spans(info, it) } ?: return false
+                v.flow.start(info, null, null, sp.w, sp.h)
+            }
+            "resize_widget" -> {
+                val w = v.layout?.items?.filterIsInstance<WidgetItem>()?.firstOrNull() ?: return false
+                openResize(v, w)
+            }
             "open_folder" -> {
                 val f = v.layout?.items?.filterIsInstance<FolderItem>()?.firstOrNull { it.title == intent.getStringExtra("title") } ?: return false
                 findViewForItem(v, f.id)?.let { onItemClick(it) }

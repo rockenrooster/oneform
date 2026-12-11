@@ -50,7 +50,7 @@ class DragController(
     interface Host {
         val settings: Settings
         val layout: HomeLayout?
-        fun findView(id: Long): IconView?
+        fun findView(id: Long): View?
         /** The icon's bounds inside a cell of [cell] that spans [rect], in [cell]'s coordinates. */
         fun iconBoundsIn(cell: CellLayout, rect: CellRect, inDock: Boolean, out: RectF)
         fun onDragStarted(fromDrawer: Boolean)
@@ -62,6 +62,7 @@ class DragController(
         fun commitAddShortcut(info: ShortcutInfo, container: Int, page: Int, x: Int, y: Int, displaced: List<ItemMove>)
         fun commitFolderDrop(targetId: Long, incoming: LauncherModel.Incoming)
         fun commitFolderReorder(incoming: LauncherModel.Incoming, rank: Int)
+        fun commitAddWidget(info: android.appwidget.AppWidgetProviderInfo, page: Int, rect: CellRect)
         fun removeItem(item: ItemInfo)
         fun uninstall(packageName: String)
         fun canUninstall(packageName: String): Boolean
@@ -76,6 +77,7 @@ class DragController(
     sealed class NewItem {
         data class App(val entry: AppEntry) : NewItem()
         data class Shortcut(val info: ShortcutInfo) : NewItem()
+        data class Widget(val info: android.appwidget.AppWidgetProviderInfo, val w: Int, val h: Int) : NewItem()
     }
 
     private sealed class Target {
@@ -99,8 +101,9 @@ class DragController(
         val startX: Float,
         val startY: Float,
     ) {
-        val spanW = item?.w ?: 2
-        val spanH = item?.h ?: 2
+        val spanW = item?.w ?: (newItem as? NewItem.Widget)?.w ?: 2
+        val spanH = item?.h ?: (newItem as? NewItem.Widget)?.h ?: 2
+        val isWidget = item is dev.oneform.launcher.model.WidgetItem || newItem is NewItem.Widget
         var moved = false
         var lastX = startX
         var lastY = startY
@@ -148,9 +151,11 @@ class DragController(
         }
         val r = RectF(iconBounds)
         dragLayer.mapFromDescendant(source, r)
-        val size = r.width().roundToInt().coerceAtLeast(1)
-        val dv = DragView(dragLayer.context, painter, size)
-        dragLayer.addView(dv, FrameLayout.LayoutParams(size, size))
+        val wPx = r.width().roundToInt().coerceAtLeast(1)
+        val hPx = r.height().roundToInt().coerceAtLeast(1)
+        val widget = item is dev.oneform.launcher.model.WidgetItem || newItem is NewItem.Widget
+        val dv = DragView(dragLayer.context, painter, wPx, hPx, oval = !widget)
+        dragLayer.addView(dv, FrameLayout.LayoutParams(wPx, hPx))
         dv.translationX = r.left
         dv.translationY = r.top
         val s = Session(
@@ -163,7 +168,7 @@ class DragController(
         animateScale(dv, Motion.DRAG_SCALE, Motion.PICKUP_MS)
         Haptics.longPress(dragLayer)
         bar.showRemove = item != null
-        bar.showUninstall = item !is FolderItem && pkg != null && host.canUninstall(pkg)
+        bar.showUninstall = item !is FolderItem && !widget && pkg != null && host.canUninstall(pkg)
         host.onDragStarted(fromDrawer = item == null)
         Log.d(TAG, "start $pkg at ${dragLayer.lastX},${dragLayer.lastY} item=${item?.id}")
     }
@@ -217,18 +222,18 @@ class DragController(
 
     private fun findTarget(s: Session, x: Float, y: Float): Target {
         bar.hit(x, y)?.let { return Target.Bar(it) }
-        val cx = s.view.translationX + s.view.size / 2f
-        val cy = s.view.translationY + s.view.size / 2f
+        val cx = s.view.translationX + s.view.w / 2f
+        val cy = s.view.translationY + s.view.h / 2f
         if (host.folderOpen) {
             if (s.item is FolderItem) return Target.OutsideFolder
             return host.folderRankAt(cx, cy)?.let { Target.Rank(it) } ?: Target.OutsideFolder
         }
         val settings = host.settings
-        val canFolder = s.item !is FolderItem && s.spanW == 2 && s.spanH == 2
+        val canFolder = s.item !is FolderItem && !s.isWidget && s.spanW == 2 && s.spanH == 2
 
         val pt = floatArrayOf(cx, cy)
         dragLayer.mapToDescendant(dock, pt)
-        if (settings.dockCount > 0 && s.spanW == 2 && s.spanH == 2 && pt[0] >= 0 && pt[0] <= dock.width &&
+        if (settings.dockCount > 0 && !s.isWidget && s.spanW == 2 && s.spanH == 2 && pt[0] >= 0 && pt[0] <= dock.width &&
             pt[1] >= -dragLayer.dp(12f) && pt[1] <= dock.height + dragLayer.dp(12f)
         ) {
             if (canFolder) zoneAt(s, dock, pt, inDock = true, page = 0)?.let { return it }
@@ -526,6 +531,10 @@ class DragController(
             }
             s.newItem is NewItem.App -> host.commitAdd(s.newItem.entry, container, page, rect.x, y, moves)
             s.newItem is NewItem.Shortcut -> host.commitAddShortcut(s.newItem.info, container, page, rect.x, y, moves)
+            s.newItem is NewItem.Widget -> {
+                if (moves.isNotEmpty()) host.commitMoves(moves)
+                host.commitAddWidget(s.newItem.info, page, rect)
+            }
         }
         flyInto(s, cell, rect, inDock, shrink = false)
         Haptics.confirm(dragLayer)
@@ -534,14 +543,21 @@ class DragController(
     /** Fly to the landing spot and settle to full size (DESIGN 4 "Drop"), or shrink into a folder icon (200 ms). */
     private fun flyInto(s: Session, cell: CellLayout, rect: CellRect, inDock: Boolean, shrink: Boolean) {
         val dest = RectF()
-        host.iconBoundsIn(cell, rect, inDock, dest)
+        if (s.isWidget) {
+            cell.cellBounds(rect, dest)
+            val inset = dragLayer.dp(8f)
+            dest.inset(inset, inset)
+        } else {
+            host.iconBoundsIn(cell, rect, inDock, dest)
+        }
         dragLayer.mapFromDescendant(cell, dest)
-        val scale = dest.width() / s.view.size * if (shrink) 0.4f else 1f
+        val sx = dest.width() / s.view.w * if (shrink) 0.4f else 1f
+        val sy = dest.height() / s.view.h * if (shrink) 0.4f else 1f
         val reduced = Compat.reducedMotion(dragLayer.context)
         s.view.animate()
-            .translationX(dest.left + (dest.width() - s.view.size) / 2f)
-            .translationY(dest.top + (dest.height() - s.view.size) / 2f)
-            .scaleX(scale).scaleY(scale).alpha(if (shrink) 0f else 1f)
+            .translationX(dest.left + (dest.width() - s.view.w) / 2f)
+            .translationY(dest.top + (dest.height() - s.view.h) / 2f)
+            .scaleX(if (s.isWidget) sx else sx).scaleY(if (s.isWidget) sy else sx).alpha(if (shrink) 0f else 1f)
             .setDuration(if (reduced) 0 else if (shrink) 200 else Motion.DROP_MS).setInterpolator(Motion.EASE_OUT)
             .withEndAction { finish(s) }
             .start()
@@ -564,9 +580,9 @@ class DragController(
         dragLayer.mapFromDescendant(src, dest)
         val reduced = Compat.reducedMotion(dragLayer.context)
         s.view.animate()
-            .translationX(dest.left + (dest.width() - s.view.size) / 2f)
-            .translationY(dest.top + (dest.height() - s.view.size) / 2f)
-            .scaleX(dest.width() / s.view.size).scaleY(dest.width() / s.view.size)
+            .translationX(dest.left + (dest.width() - s.view.w) / 2f)
+            .translationY(dest.top + (dest.height() - s.view.h) / 2f)
+            .scaleX(dest.width() / s.view.w).scaleY(dest.height() / s.view.h)
             .setDuration(if (reduced) 0 else Motion.RETURN_MS).setInterpolator(Motion.EASE_STD)
             .withEndAction { finish(s) }
             .start()

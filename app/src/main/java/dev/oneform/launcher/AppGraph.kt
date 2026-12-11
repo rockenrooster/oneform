@@ -37,8 +37,14 @@ class AppGraph(val app: Context) {
 
     val shortcutRepository by lazy { dev.oneform.launcher.model.ShortcutRepository(app) }
 
+    /** Widgets (phase 05): created only after the unlock (the widget service has nothing for a locked user, R3). */
+    val widgetHost by lazy {
+        unlockGate.assertUnlocked("AppWidgetHost")
+        dev.oneform.launcher.widgets.WidgetHost(app)
+    }
+
     val model by lazy {
-        LauncherModel(app, modelHandler, unlockGate, iconLoader, userSerials, { appsRepository }, { shortcutRepository })
+        LauncherModel(app, modelHandler, unlockGate, iconLoader, userSerials, { appsRepository }, { shortcutRepository }, { widgetHost })
     }
 
     /** The live home activity, for the debug receiver. */

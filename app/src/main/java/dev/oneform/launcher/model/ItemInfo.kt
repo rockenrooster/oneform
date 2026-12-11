@@ -82,5 +82,32 @@ data class FolderItem(
         copy(container = container, page = page, x = x, y = y, w = w, h = h)
 }
 
+/**
+ * A widget (phase 05). [restore] bits: 1 needs bind, 2 needs configure, 4 provider not installed; any bit set means
+ * the home screen shows a placeholder in its place (DESIGN 11).
+ */
+data class WidgetItem(
+    override val id: Long,
+    override val container: Int,
+    override val page: Int,
+    override val x: Int,
+    override val y: Int,
+    override val w: Int,
+    override val h: Int,
+    val appWidgetId: Int,
+    val provider: android.content.ComponentName,
+    val user: android.os.UserHandle,
+    val restore: Int = 0,
+) : ItemInfo() {
+    override fun moved(container: Int, page: Int, x: Int, y: Int, w: Int, h: Int) =
+        copy(container = container, page = page, x = x, y = y, w = w, h = h)
+
+    companion object {
+        const val RESTORE_BIND = 1
+        const val RESTORE_CONFIGURE = 2
+        const val RESTORE_NOT_INSTALLED = 4
+    }
+}
+
 /** What the home screen shows: page count and items (workspace and dock). */
 data class HomeLayout(val pageCount: Int, val items: List<ItemInfo>)

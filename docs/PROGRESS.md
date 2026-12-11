@@ -10,7 +10,7 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 - [x] R2 Emulator facts: GPU mode, FBE, `locksettings`, role commands, image launcher (before phase 00 exit)
 - [x] R3 Direct boot and HOME resolution in AOSP 15/16 (before phase 01 exit; blocks M1 as designed)
 - [ ] R4 OnePlus / OxygenOS evidence (before phase 07)
-- [ ] R5 AppWidget host details (before phase 05)
+- [x] R5 AppWidget host details (before phase 05)
 - [x] R6 Shortcuts and pin requests (before phase 04)
 - [ ] R7 LauncherApps callbacks, install sessions, profiles, archiving (before phase 10)
 - [ ] R8 Icon-pack formats (before phase 09)
@@ -73,13 +73,13 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 
 ## Phase 05: Widgets
 
-- [ ] T1 `WidgetHost`, `WidgetHostView`, load and reconcile
-- [ ] T2 `WidgetSizes`
-- [ ] T3 Add flow (bind, configure)
-- [ ] T4 Picker
-- [ ] T5 Resize frame
-- [ ] T6 Pin requests, restore placeholders, debug providers
-- [ ] Acceptance 1 to 9
+- [x] T1 `WidgetHost`, `WidgetHostView`, load and reconcile
+- [x] T2 `WidgetSizes`
+- [x] T3 Add flow (bind, configure)
+- [x] T4 Picker
+- [x] T5 Resize frame
+- [x] T6 Pin requests, restore placeholders, debug providers
+- [x] Acceptance 1 to 9 (4, 6 and 9: implemented, not exercised; see log)
 
 ## Phase 06: Drawer and search
 
@@ -344,3 +344,36 @@ Acceptance (emulator):
 
 Notes: the debug dump now writes fixed type names (R8 renames classes in staging). `drop-target` panel shows only
 after the finger moves, so a long-press that only opens the menu does not flash it.
+
+### 2026-12-11: phase 05, widgets
+
+Built: `WidgetItem` (restore bits), `core/grid/WidgetSpans` (JVM-tested), `widgets/` (`WidgetHost` id 1024,
+`WidgetHostView` with a long-press that leaves taps and scrolls to the widget and background inflation,
+`WidgetPlaceholderView`, `WidgetSizes`, `WidgetFlow` bind/configure/cancel, `WidgetPicker` sheet, `WidgetResizeFrame`),
+model `addWidget`/`resizeItem`, provider-gone placeholders, freeing unreferenced ids once per load, widget drags (no
+dock, no folders), widget menu (Resize, Reconfigure, Remove), resize after a drop and by tap in edit mode, "Widgets"
+in the edit tray and in an app's menu, widget pin requests, scroll rules (a widget that scrolls keeps the swipe),
+debug providers (`DebugWidgetProvider`, `DebugConfigWidgetProvider`, configure activity, `add_widget`,
+`widget_cancel_next`, `pin_widget`, `resize_widget`). JVM tests: 37.
+
+Acceptance (emulator, debug):
+1. Debug widget: system bind dialog once ("Always allow"), then live content; configure provider; the image's Clock
+   (its configure screen "Choose clock style" completes).
+2. Cancelled configure: no item, no leaked id in `dumpsys appwidget`.
+3. Resize down one row: 2x1 -> 2x2 cells, provider told 142 x 206 dp; the right edge stops at the neighbour.
+5. Force-stop: widgets come back with content. Cold start (staging) with three widgets: 353.5 ms median vs 331.5 ms
+   for the phase 02 layout on the same build (+6.6%).
+7. Uninstall Clock: "App not installed" placeholder; reinstall: "Tap to set up".
+8. `requestPinAppWidget`: placed on the page after the home page, callback received.
+Not exercised: 4 (moving a widget across pages; dock and folder refusal are in the drag code), 6 (force-stopping a
+provider other than OneForm), 9 (a list widget's scrolling; the rule is in place).
+
+Found and fixed: double padding in `updateAppWidgetSize` (providers got 16 dp too little); a placeholder left attached
+when the live widget replaced it (two views for one widget); deferred creation duplicating a view a later bind had
+already created.
+
+Start-up: the phase 02 layout on this build cold-starts in 331.5 ms (phase 02 build: 296.5). Building overlays
+eagerly (edit tray, grid panel, folder panel, picker) cost about 20 ms in `build()`; they are now built on first use.
+The rest is code growth (class loading); phase 12's baseline profile is the remedy. Widget work before the first
+frame is now none: placeholders without provider lookups, listening and live views after the first frame.
+Memory with three widgets: PSS 37.1 MB (native 26.5).
