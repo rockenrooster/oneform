@@ -24,6 +24,8 @@
     <!-- The in-app updater only (docs/RELEASE_PIPELINE.md): one request to GitHub's releases API, then the APK. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Private space (API 35, R7): the home app may list and lock the private profile. Normal permission. -->
+    <uses-permission android:name="android.permission.ACCESS_HIDDEN_PROFILES" />
 
     <application
         android:name=".OneFormApp"
@@ -162,6 +164,28 @@
                 <action android:name="android.content.pm.action.CONFIRM_PIN_APPWIDGET" />
             </intent-filter>
         </activity>
+
+        <!-- Notification badges (PLAN 10 T1, R9): bound by Android once the user grants notification access. -->
+        <service
+            android:name=".notify.BadgeListenerService"
+            android:directBootAware="false"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- New installs for "Add new apps to home" (PLAN 10 T3, R7); sent by the system to the default launcher. -->
+        <receiver
+            android:name=".model.SessionCommitReceiver"
+            android:directBootAware="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.content.pm.action.SESSION_COMMITTED" />
+            </intent-filter>
+        </receiver>
 
         <!-- The installer's answers for an update (confirmation screen, failure). -->
         <receiver

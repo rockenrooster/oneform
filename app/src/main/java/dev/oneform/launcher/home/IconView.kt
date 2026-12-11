@@ -77,6 +77,61 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         }
     private val greyFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) })
 
+    /** A suspended app (DESIGN 11): the icon at 40% and desaturated; a tap shows the system's explanation. */
+    var suspended = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    /** An install in progress for a pending icon (DESIGN 11): a ring of 0..1 around it; negative for none. */
+    var progress = -1f
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    /**
+     * Notification badge (DESIGN 2.3): 0 none; otherwise a dot, or with [badgeCounts] a count pill. [badgeTotal] is
+     * the count for the pill and the content description ("Maps, 3 notifications").
+     */
+    private var badgeTotal = 0
+    private var badgeCounts = false
+    private var badgeColor = 0
+    private var onBadgeColor = 0
+    private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val badgeText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
+
+    fun setBadge(total: Int, counts: Boolean) {
+        if (total == badgeTotal && counts == badgeCounts) return
+        badgeTotal = total
+        badgeCounts = counts
+        updateDescription()
+        invalidate()
+    }
+
+    val badge: Int get() = badgeTotal
+
+    private fun updateDescription() {
+        contentDescription = if (badgeTotal > 0) {
+            resources.getQuantityString(dev.oneform.launcher.R.plurals.badge_description, badgeTotal, label, badgeTotal)
+        } else baseDescription ?: label
+    }
+
+    /** A description set from outside (folder, pending app) that the badge text is appended to. */
+    private var baseDescription: CharSequence? = null
+    fun setBaseDescription(text: CharSequence?) {
+        baseDescription = text
+        updateDescription()
+    }
+
     /** Label backing on the wallpaper (DESIGN 2.6): "shadow", "pill" or "none". */
     var labelBacking = "shadow"
         set(value) {
@@ -114,7 +169,8 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         this.label = label
         icon = null
         preview = previews.take(4)
-        contentDescription = label
+        baseDescription = null
+        updateDescription()
         updateShownLabel()
         invalidate()
     }
@@ -125,7 +181,8 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         this.icon = icon
         preview = null
         labelLayout = null
-        contentDescription = label
+        baseDescription = null
+        updateDescription()
         updateShownLabel()
         invalidate()
     }
@@ -160,6 +217,8 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         panelStateColor = palette.onSurface
         tileColor = palette.accentContainer
         mutedColor = palette.onSurfaceVariant
+        badgeColor = palette.accent
+        onBadgeColor = palette.onAccent
         labelLayout = null
         plateColor = Palette.withAlpha(palette.surface, 0.72f)
         ringPaint.color = ringColor
@@ -222,14 +281,20 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
             val save = canvas.save()
             canvas.scale(s, s, iconRect.centerX(), iconRect.centerY())
             iconPaint.colorFilter = when {
-                pending -> greyFilter
+                pending || suspended -> greyFilter
                 pressProgress > 0f -> PorterDuffColorFilter(
                     Color.argb((Motion.PRESS_DARKEN * 255 * pressProgress).toInt(), 0, 0, 0), PorterDuff.Mode.SRC_ATOP,
                 )
                 else -> null
             }
-            iconPaint.alpha = if (pending) 115 else 255
+            iconPaint.alpha = when {
+                pending -> 115
+                suspended -> 102   // 40%
+                else -> 255
+            }
             drawIconInto(canvas, iconRect)
+            if (progress >= 0f) drawProgress(canvas)
+            if (badgeTotal > 0) drawBadge(canvas)
             canvas.restoreToCount(save)
         } else if (pending) {
             fillPaint.color = Color.argb(150, 128, 128, 128)
@@ -321,6 +386,45 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
     }
 
     fun isFolder() = preview != null
+
+    /**
+     * DESIGN 2.3: a dot of 12 (at the 54 icon; it scales with the icon) on the icon's top-right edge, or a count pill
+     * at least 18 high in `label-small` bold; `accent` with `on-accent` text.
+     */
+    private fun drawBadge(canvas: Canvas) {
+        val k = iconRect.width() / dp(Dimens.ICON)
+        val cx = iconRect.right - iconRect.width() * 0.12f
+        val cy = iconRect.top + iconRect.height() * 0.12f
+        badgePaint.color = badgeColor
+        if (!badgeCounts) {
+            canvas.drawCircle(cx, cy, dp(6f) * k, badgePaint)
+            return
+        }
+        val text = dev.oneform.launcher.core.badges.BadgeFilter.countText(badgeTotal)
+        badgeText.textSize = dp(11f) * k.coerceAtLeast(0.85f)
+        badgeText.color = onBadgeColor
+        val h = dp(18f) * k.coerceAtLeast(0.85f)
+        val w = maxOf(h, badgeText.measureText(text) + dp(10f) * k)
+        cellRect.set(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
+        canvas.drawRoundRect(cellRect, h / 2f, h / 2f, badgePaint)
+        val fm = badgeText.fontMetrics
+        canvas.drawText(text, cx, cy - (fm.ascent + fm.descent) / 2f, badgeText)
+    }
+
+    /** DESIGN 11: an install in progress, a ring around the greyed icon. */
+    private fun drawProgress(canvas: Canvas) {
+        val stroke = dp(3f)
+        val r = iconRect.width() / 2f + stroke
+        cellRect.set(iconRect.centerX() - r, iconRect.centerY() - r, iconRect.centerX() + r, iconRect.centerY() + r)
+        badgePaint.style = Paint.Style.STROKE
+        badgePaint.strokeWidth = stroke
+        badgePaint.strokeCap = Paint.Cap.ROUND
+        badgePaint.color = Palette.withAlpha(Color.WHITE, 0.35f)
+        canvas.drawOval(cellRect, badgePaint)
+        badgePaint.color = badgeColor
+        canvas.drawArc(cellRect, -90f, 360f * progress.coerceIn(0f, 1f), false, badgePaint)
+        badgePaint.style = Paint.Style.FILL
+    }
 
     private fun drawStateFill(canvas: Canvas) {
         val focused = isFocused

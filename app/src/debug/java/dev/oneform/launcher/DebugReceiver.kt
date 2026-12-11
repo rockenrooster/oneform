@@ -45,6 +45,12 @@ class DebugReceiver : BroadcastReceiver() {
                 state.put("requested", ok)
             }
             "widget_cancel_next" -> { DebugWidgetConfigureActivity.cancelNext = true; state.put("cancelNext", true) }
+            // PLAN 10 acceptance 6: what LauncherApps shows this app right now (home or not).
+            "profiles_now" -> state.put("profilesNow", org.json.JSONArray(
+                context.getSystemService(android.content.pm.LauncherApps::class.java).profiles.map { u ->
+                    "${graph.appsRepository.profileOf(u)}:${graph.userSerials.serial(u)}"
+                },
+            ))
             else -> {
                 val home = graph.home?.get()
                 if (home == null || !home.debugCommand(cmd, intent)) state.put("error", "unknown or unavailable: $cmd")

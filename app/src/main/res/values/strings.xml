@@ -93,4 +93,23 @@
     <string name="app_unhidden">%1$s is back in the drawer.</string>
     <string name="icon_pack_removed">Icon pack removed. Using system icons.</string>
     <string name="unlock_hidden">Hidden apps</string>
+    <!-- Phase 10 -->
+    <plurals name="badge_description">
+        <item quantity="one">%1$s, %2$d notification</item>
+        <item quantity="other">%1$s, %2$d notifications</item>
+    </plurals>
+    <string name="not_available_device">Not available on this device</string>
+    <string name="layout_locked">Layout is locked</string>
+    <string name="unlock">Unlock</string>
+    <string name="added_app">Added %1$s to home</string>
+    <string name="tab_personal">Personal</string>
+    <string name="tab_work">Work</string>
+    <string name="work_paused">Work apps are paused</string>
+    <string name="work_turn_on">Turn on</string>
+    <string name="work_pause">Pause work apps</string>
+    <string name="private_space">Private space</string>
+    <string name="private_lock">Lock</string>
+    <string name="private_settings">Private space settings</string>
+    <string name="private_not_on_home">Apps in your private space stay in the drawer</string>
+    <string name="app_suspended">%1$s, paused</string>
 </resources>

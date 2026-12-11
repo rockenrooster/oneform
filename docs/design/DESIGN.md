@@ -103,7 +103,7 @@ dragged item uses y 8, blur 20, black 30%. In dark theme level 2 also gets a 1 p
 
 | Scrim | Value |
 |---|---|
-| Drawer background | `surface` at 92% (light) / 88% (dark). With "Blur" on and cross-window blur available: blur 40, `surface` at 72% |
+| Drawer background | `surface` at 92% (light) / 88% (dark). (Blur dropped in phase 10, R11: Android blurs only translucent windows, and a home window must not be one; blur-behind costs a window relayout per frame) |
 | Folder | black 32% behind; panel opaque `surface-container` |
 | Popup, sheets | opaque `surface-container-high`; no scrim for the popup, black 32% for sheets |
 | Edit mode | no scrim; trays `surface-container` at 96% |
@@ -386,7 +386,7 @@ name and jumps to it.
 |---|---|---|---|
 | Home screen | "5 x 6, subgrid on" | Columns, rows, subgrid positioning, page indicator, wallpaper scrolling, add new apps to home, lock layout | The real first page, scaled, over the wallpaper |
 | Dock | "5 icons, search pill" | Icon count, labels, background, search pill | Dock strip |
-| App drawer | "5 columns, A to Z" | Columns, sort, frequent row, open keyboard with the drawer, background (opacity, blur), hidden apps, lock hidden apps | none |
+| App drawer | "5 columns, A to Z" | Columns, sort, frequent row, open keyboard with the drawer, background (opacity), hidden apps, lock hidden apps | none |
 | Icons and labels | "100%, squircle, system icons" | Icon size (home, drawer), shape, icon pack, themed icons, label size, colour, backing, lines | Four real icons over the wallpaper |
 | Folders | "2 x 2 preview" | Preview style, columns, background | A folder icon and panel |
 | Search | "Apps, shortcuts" | What to search, hand-off rows, include hidden apps | none |

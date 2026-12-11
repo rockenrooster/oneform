@@ -227,7 +227,7 @@ private fun sortLabel(v: String) = when (v) {
 }
 
 /** Root summaries (DESIGN 12): the current state, so most questions need no tap. */
-fun summary(p: Page, s: Settings, isHome: Boolean, lastBackup: String? = null): String = when (p) {
+fun summary(p: Page, s: Settings, isHome: Boolean, lastBackup: String? = null, badgeAccess: Boolean = true): String = when (p) {
     Page.HOME -> "${s.cols} x ${s.rows}, subgrid ${if (s.subgrid) "on" else "off"}"
     Page.DOCK -> "${s.dockCount} icons" + if (s.showSearchPill) ", search pill" else ""
     Page.DRAWER -> (if (s.drawerColumns == 0) "Automatic columns" else "${s.drawerColumns} columns") + ", " + sortLabel(s.drawerSort)
@@ -239,8 +239,8 @@ fun summary(p: Page, s: Settings, isHome: Boolean, lastBackup: String? = null): 
         }
     Page.FOLDERS -> "2 x 2 preview"
     Page.SEARCH -> listOfNotNull("Apps", "shortcuts".takeIf { s.searchShortcuts }, "web".takeIf { s.searchHandoff }).joinToString(", ")
-    Page.GESTURES -> "Swipe up: drawer. Swipe down: notifications"
-    Page.BADGES -> "Off"
+    Page.GESTURES -> gestureSummary(s)
+    Page.BADGES -> badgeSummary(s, badgeAccess)
     Page.BACKUP -> lastBackup?.let { "Last backup $it" } ?: "No backups yet"
     Page.SYSTEM -> if (isHome) "Home app: OneForm" else "OneForm isn't the home app"
 }
@@ -256,6 +256,7 @@ private fun Root(
     onOpen: (Page, String?) -> Unit,
     onSetHome: () -> Unit,
 ) {
+    val badgeAccess = remember(isHome, lastBackup) { BadgeAccess.granted(graph.app) }
     Column(Modifier.fillMaxSize().background(Colors.surface).statusBarsPadding()) {
         Text(
             "Settings", style = MaterialTheme.typography.headlineSmall, color = Colors.onSurface,
@@ -270,7 +271,7 @@ private fun Root(
                 }
                 for (p in Page.values()) {
                     ActionRow(
-                        p.title, summary(p, s, isHome, lastBackup),
+                        p.title, summary(p, s, isHome, lastBackup, badgeAccess),
                         leading = { Glyph(p.glyph) },
                         trailing = { Glyph(Glyph.CHEVRON, size = 20.dp) },
                     ) { onOpen(p, null) }
@@ -413,6 +414,9 @@ private fun PageContent(
                 SectionHeader("Pages")
                 SwitchRow("Page indicator", checked = s.pageIndicator, highlight = hl == "Page indicator") { set("pageIndicator", it) }
                 SwitchRow("Wallpaper scrolling", "The wallpaper moves with the pages", s.wallpaperScroll, highlight = hl == "Wallpaper scrolling") { set("wallpaperScroll", it) }
+                SectionHeader("Layout")
+                SwitchRow("Add new apps to home", "Apps you install from a store get an icon on the home screen", s.addNewApps, highlight = hl == "Add new apps to home") { set("addNewApps", it) }
+                SwitchRow("Lock layout", "Nothing moves, is removed or added until you unlock it", s.lockLayout, highlight = hl == "Lock layout") { set("lockLayout", it) }
                 LaterRows(page, hl)
             }
             Page.DOCK -> {
@@ -468,6 +472,8 @@ private fun PageContent(
             }
             Page.SYSTEM -> SystemPage(s, set, graph, isHome, tick, hl, onSetHome)
             Page.BACKUP -> BackupPage(graph, messages, tick, hl)
+            Page.GESTURES -> GesturesPage(graph, s, set, hl)
+            Page.BADGES -> BadgesPage(graph, s, set, tick, hl)
             else -> LaterRows(page, hl)
         }
     }

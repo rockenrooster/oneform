@@ -47,6 +47,9 @@ class AppGraph(val app: Context) {
         LauncherModel(app, modelHandler, unlockGate, iconLoader, userSerials, { appsRepository }, { shortcutRepository }, { widgetHost })
     }
 
+    /** Notification badges (PLAN 10 T1): kept on the model thread, delivered on main. */
+    val badges by lazy { dev.oneform.launcher.notify.BadgeRepository(modelHandler) { model.currentSettings.badges } }
+
     /** Main thread: run after home re-binds (settings previews redraw from the real home). */
     val homeListeners = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
 
@@ -68,7 +71,7 @@ class AppGraph(val app: Context) {
     val updater by lazy {
         unlockGate.assertUnlocked("Updater")
         dev.oneform.launcher.update.Updater(
-            BuildConfig.BUILD_NUMBER, dev.oneform.launcher.update.Updater.REPO, java.io.File(app.cacheDir, "updates"),
+            BuildConfig.BUILD_NUMBER, dev.oneform.launcher.update.Updater.REPO, { java.io.File(app.cacheDir, "updates") },
             dev.oneform.launcher.update.UrlHttp, { dev.oneform.launcher.update.Installer.verify(app, it) },
             System::currentTimeMillis,
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO),

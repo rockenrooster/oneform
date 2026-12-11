@@ -74,8 +74,10 @@ fun UpdatesSection(graph: AppGraph, s: Settings, set: (String, Any) -> Unit, hl:
     val summary = when {
         !u.enabled -> "A development build: only release builds update themselves"
         state is UpdateState.Available -> "${(state as UpdateState.Available).release.title} is available (see the top of Settings)"
-        last?.second == true -> "Build ${u.build} is the newest, checked " +
-            DateUtils.getRelativeTimeSpanString(last!!.first, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+        last?.second == true -> "Build ${u.build} is the newest, checked " + last!!.first.let { t ->
+            if (System.currentTimeMillis() - t < 60_000) "just now"
+            else DateUtils.getRelativeTimeSpanString(t, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+        }
         else -> "Build ${u.build}"
     }
     ActionRow("Check now", summary, enabled = u.enabled, highlight = hl == "Check now") { u.check(force = true) }

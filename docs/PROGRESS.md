@@ -12,11 +12,11 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 - [x] R4 OnePlus / OxygenOS evidence (before phase 07; partial, see docs/research/oneplus.md)
 - [x] R5 AppWidget host details (before phase 05)
 - [x] R6 Shortcuts and pin requests (before phase 04)
-- [ ] R7 LauncherApps callbacks, install sessions, profiles, archiving (before phase 10)
+- [x] R7 LauncherApps callbacks, install sessions, profiles, archiving (before phase 10; docs/research/launcher-apps.md)
 - [x] R8 Icon-pack formats (before phase 09)
-- [ ] R9 Notification badges and restricted settings (phase 07 part done: docs/research/restricted-settings.md; phase 10 for the rest)
-- [ ] R10 Status-bar actions (before phase 10)
-- [ ] R11 Wallpaper colours and blur (before phase 10)
+- [x] R9 Notification badges and restricted settings (docs/research/restricted-settings.md, docs/research/badges.md)
+- [x] R10 Status-bar actions (before phase 10; docs/research/status-bar.md)
+- [x] R11 Wallpaper colours and blur (before phase 10; docs/research/wallpaper-colours.md)
 - [x] R12 Launcher3 reorder and accessibility drag (before phase 03)
 - [x] R13 Auto Backup and widget id remapping (before phase 08; docs/research/auto-backup.md)
 - [x] R14 Predictive back in a HOME activity (before phase 03)
@@ -116,12 +116,12 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 
 ## Phase 10: System integration
 
-- [ ] T1 Notification badges
-- [ ] T2 Gestures
-- [ ] T3 New-app placement
-- [ ] T4 Work profile, private space, archived and suspended apps
-- [ ] T5 Wallpaper colours, blur option, wallpaper scrolling, layout lock
-- [ ] Acceptance 1 to 8
+- [x] T1 Notification badges
+- [x] T2 Gestures
+- [x] T3 New-app placement
+- [x] T4 Work profile, private space, archived and suspended apps (archived: not exercised, see the log)
+- [x] T5 Wallpaper colours, wallpaper scrolling, layout lock (blur dropped after R11, see the log)
+- [x] Acceptance 1 to 8
 
 ## Phase 11: Design polish
 
@@ -571,3 +571,73 @@ the mockup's onboarding copy ("No account, no ads, no tracking") were changed wi
 - Repository `rockenrooster/oneform` (public, Apache-2.0 `LICENSE`, `README.md`), `versionName` 0.9.0;
   docs/RELEASE_PIPELINE.md describes all of it.
 - Tests: `UpdaterTest` (3, ported, plus the six-hour interval and the last-result flag); JVM 74.
+
+## 2026-12-11: Phase 10, badges, gestures, new-app placement, profiles, colour
+
+Built:
+- Badges: `notify/BadgeListenerService` (not direct-boot aware; unbinds itself when badges are Off, rebinds when on)
+  and `BadgeRepository` (model thread; `core/badges` filter and per-app totals, plain Kotlin). `IconView` draws a dot
+  or a count pill (DESIGN 2.3), folders aggregate, the drawer shows them too, the long-press menu's first row is the
+  newest notification (tap opens it, auto-cancel honoured), descriptions read "Maps, 3 notifications". Settings >
+  Notification badges: Off / Dots / Counts, a live preview, the access card with the system deep link, and the
+  restricted-settings steps when the app-op is not allowed.
+- Gestures: `GestureAction` (drawer, search, notifications, quick settings, edit, app, shortcut, nothing) for swipe up,
+  swipe down, double-tap (empty space only, no delay on icons), pinch in and Home on home; swipe up stays the
+  finger-tracked drawer when its action is the drawer, otherwise swipes are flicks (48 dp or a fling). Shade and quick
+  settings by reflection (R10) with the "Not available on this device" fallback. Settings > Gestures with a chooser
+  (fixed actions, an app list, a shortcut list).
+- New apps: `SessionCommitReceiver` + `core/install/InstallTracker` (user reason only, fresh never-updated package,
+  launchable, not on home, not private) placed with `AutoPlacer` from the default page; snackbar with Undo (now, or
+  on the next resume). Setting "Add new apps to home" (off, PLAN question 6). Install-session progress rings on
+  pending icons.
+- Profiles: all profiles in `AppsRepository` (work and, while home with `ACCESS_HIDDEN_PROFILES`, private);
+  Personal | Work tabs, "Pause work apps" / "Work apps are paused" + "Turn on"; private space section at the end of
+  Personal with Lock / Unlock; paused or locked apps leave the drawer and search; private apps never go on home
+  ("Apps in your private space stay in the drawer" on a drag attempt); Android's profile badges on icons; suspended
+  apps at 40% grey; archived packages kept by `reconcile` (`MATCH_ARCHIVED_PACKAGES`).
+- Layout lock: long-press still opens the menu (no Remove), a drag attempt or edit-mode entry shows "Layout is
+  locked" with Unlock.
+- Debug commands: `notify`, `fail_statusbar`, `tab`, `perform`, `popup`, `profiles_now`, `make_folder --es pkgs`.
+- Tests: `BadgeFilterTest`, `InstallTrackerTest`, `GestureMappingTest`; JVM 87.
+
+Fixes found on the way:
+- `GestureAction.FIXED` held null in the app (a companion list built while its first object was still initialising;
+  the JVM test touched the classes in another order). Now a getter.
+- The updater's lazy creation read `cacheDir` on the main thread (StrictMode): its folder is now resolved on IO.
+- New installs were dropped when the commit arrived before the app list refreshed; such packages are now waited for.
+- A long-press that opens a menu without a drag (lock, private app) let the same finger trigger swipe-down
+  (the shade opened): the stream is now claimed (`DragLayer.streamClaimed`).
+
+Plan and design changes:
+- Blur dropped (R11): Android blurs only translucent windows and a home window must not be one; blur-behind would
+  relayout the window every frame. PLAN 10 T5 hides the row in that case; the option and its code were removed
+  (DESIGN 2.5 and 12 updated).
+- The instrumented `BadgeFlowTest`, `InstallPlacementTest` and `ProfilesTest` were replaced by the scripted emulator
+  checks below (they need notification access, a second user and package installs that instrumented tests cannot set
+  up without shell access); the JVM tests cover the decision logic.
+- Private space settings button: hidden, because `getPrivateSpaceSettingsIntent()` returns null for third-party
+  launchers on the API 35 image (R7).
+
+Acceptance (emulator, API 35):
+1. Notifications from the debug `notify` command reach OneForm's icon 215 to 241 ms after posting (log); updates and
+   `number` counts (4+5+6+7+8 = 30 in count mode), ongoing ignored, cancel removes, a folder with the app shows a
+   dot / the sum; badges Off removes them and the listener leaves the live list in `dumpsys notification`.
+2. Without access the Badges page shows the card; Allow opens `NotificationAccessDetailsActivity` for OneForm;
+   granting there made dots work without a restart.
+3. Swipe down -> shade; quick settings; search; swipe up as notifications; a 20 dp move does nothing; double-tap on
+   empty space -> drawer (a single tap does nothing); Home on home -> search, a second Home closes it, Home on
+   another page goes to the default page; an app action launches Clock; with `fail_statusbar` the swipe shows the
+   fallback snackbar, no crash.
+4. `adb install` of the release APK: no icon; `pm install --install-reason 4`: one icon on the first free page with
+   "Added OneForm to home" + Undo; `pm install -r` (update): nothing; setting off: nothing.
+5. Managed profile (`pm create-user --profileOf 0 --managed`): Work tab with 18 badged apps; Pause -> "Work apps are
+   paused" with Turn on, work apps gone from search; Turn on -> back. Profile removed afterwards.
+6. Private profile (`--user-type android.os.usertype.profile.PRIVATE`): `profiles_now` lists it only while OneForm
+   holds the home role; the section shows its apps with Lock; locked -> one row with Unlock and its apps gone from
+   search; Unlock works. Profile removed afterwards.
+7. White wallpaper: labels dark and themed icons re-tinted in the same process.
+8. Staging, listener bound, at rest: 0.02 s CPU over 60 s (2 ticks). Memory: 39.8 MB PSS, 3.8 MB Java heap.
+   `scripts\boot-test.ps1`: PASS (the listener is bound again after the reboot).
+
+Not verified: archived apps (`pm archive` needs an installer that can unarchive); shortcut gesture actions use the
+menu's shortcut launch path (verified in phase 04) but were not run as a gesture.

@@ -81,7 +81,21 @@ class IconRenderer(context: Context, private val packs: IconPackManager) {
         return if (filter.calendarFor(entry.key.component.flattenToString()) != null) Calendar.getInstance().get(Calendar.DAY_OF_MONTH) else null
     }
 
+    /** [renderPlain], with Android's work or private profile badge on apps of other profiles (PLAN 10 T4). */
     fun render(entry: AppEntry, size: Int, style: IconStyle, override: String?): Bitmap {
+        val plain = renderPlain(entry, size, style, override)
+        if (entry.key.user == android.os.Process.myUserHandle()) return plain
+        val badged = runCatching {
+            app.packageManager.getUserBadgedIcon(android.graphics.drawable.BitmapDrawable(app.resources, plain), entry.key.user)
+        }.getOrNull() ?: return plain
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        badged.setBounds(0, 0, size, size)
+        badged.draw(Canvas(out))
+        plain.recycle()
+        return out
+    }
+
+    private fun renderPlain(entry: AppEntry, size: Int, style: IconStyle, override: String?): Bitmap {
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val dpi = dpiFor(size)

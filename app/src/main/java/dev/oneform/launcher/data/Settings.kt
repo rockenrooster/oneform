@@ -47,6 +47,20 @@ data class Settings(
     val includeHidden: Boolean = false,
     /** The in-app updater asks GitHub for a newer release (docs/RELEASE_PIPELINE.md). */
     val checkUpdates: Boolean = true,
+    // Phase 10 (DESIGN 5, 11, 12).
+    /** Notification badges: "off", "dots" or "counts". */
+    val badges: String = "dots",
+    /** Gesture actions ([dev.oneform.launcher.gestures.GestureAction] values). */
+    val gestureUp: String = "drawer",
+    val gestureDown: String = "notifications",
+    val gestureDoubleTap: String = "none",
+    val gesturePinch: String = "edit",
+    /** Home pressed on the default page with nothing open: "none" keeps the default (nothing). */
+    val gestureHome: String = "none",
+    /** Newly installed apps (user-initiated installs) get an icon on home (PLAN question 6: off by default). */
+    val addNewApps: Boolean = false,
+    /** Layout lock (DESIGN 11): no drags, no edit mode, no removals until unlocked. */
+    val lockLayout: Boolean = false,
 ) {
     /** Snapping step in units: half cells with subgrid positioning, whole cells without. */
     val step: Int get() = if (subgrid) 1 else 2
@@ -66,6 +80,9 @@ data class Settings(
         "haptics" to haptics, "reduceMotion" to reduceMotion,
         "iconShape" to iconShape, "iconPack" to iconPack, "themedIcons" to themedIcons,
         "lockHidden" to lockHidden, "includeHidden" to includeHidden, "checkUpdates" to checkUpdates,
+        "badges" to badges, "gestureUp" to gestureUp, "gestureDown" to gestureDown,
+        "gestureDoubleTap" to gestureDoubleTap, "gesturePinch" to gesturePinch, "gestureHome" to gestureHome,
+        "addNewApps" to addNewApps, "lockLayout" to lockLayout,
     )
 
     companion object {
@@ -132,6 +149,14 @@ class Prefs(context: Context) {
             lockHidden = sp.getBoolean("lockHidden", d.lockHidden),
             includeHidden = sp.getBoolean("includeHidden", d.includeHidden),
             checkUpdates = sp.getBoolean("checkUpdates", d.checkUpdates),
+            badges = sp.getString("badges", d.badges)?.takeIf { it in BADGES } ?: d.badges,
+            gestureUp = gesture(sp.getString("gestureUp", null), d.gestureUp),
+            gestureDown = gesture(sp.getString("gestureDown", null), d.gestureDown),
+            gestureDoubleTap = gesture(sp.getString("gestureDoubleTap", null), d.gestureDoubleTap),
+            gesturePinch = gesture(sp.getString("gesturePinch", null), d.gesturePinch),
+            gestureHome = gesture(sp.getString("gestureHome", null), d.gestureHome),
+            addNewApps = sp.getBoolean("addNewApps", d.addNewApps),
+            lockLayout = sp.getBoolean("lockLayout", d.lockLayout),
         )
     }
 
@@ -152,6 +177,11 @@ class Prefs(context: Context) {
             .putString("iconShape", s.iconShape).putString("iconPack", s.iconPack).putBoolean("themedIcons", s.themedIcons)
             .putBoolean("lockHidden", s.lockHidden).putBoolean("includeHidden", s.includeHidden)
             .putBoolean("checkUpdates", s.checkUpdates)
+            .putString("badges", s.badges)
+            .putString("gestureUp", s.gestureUp).putString("gestureDown", s.gestureDown)
+            .putString("gestureDoubleTap", s.gestureDoubleTap).putString("gesturePinch", s.gesturePinch)
+            .putString("gestureHome", s.gestureHome)
+            .putBoolean("addNewApps", s.addNewApps).putBoolean("lockLayout", s.lockLayout)
             .apply()
     }
 
@@ -192,8 +222,19 @@ class Prefs(context: Context) {
             "lockHidden" -> s.copy(lockHidden = value.toBoolean())
             "includeHidden" -> s.copy(includeHidden = value.toBoolean())
             "checkUpdates" -> s.copy(checkUpdates = value.toBoolean())
+            "badges" -> if (value in BADGES) s.copy(badges = value) else null
+            "gestureUp" -> validGesture(value)?.let { s.copy(gestureUp = it) }
+            "gestureDown" -> validGesture(value)?.let { s.copy(gestureDown = it) }
+            "gestureDoubleTap" -> validGesture(value)?.let { s.copy(gestureDoubleTap = it) }
+            "gesturePinch" -> validGesture(value)?.let { s.copy(gesturePinch = it) }
+            "gestureHome" -> validGesture(value)?.let { s.copy(gestureHome = it) }
+            "addNewApps" -> s.copy(addNewApps = value.toBoolean())
+            "lockLayout" -> s.copy(lockLayout = value.toBoolean())
             else -> null
         }
+
+        private fun validGesture(v: String): String? = v.trim().takeIf { dev.oneform.launcher.gestures.GestureAction.parse(it) != null }
+        private fun gesture(v: String?, default: String): String = v?.let { validGesture(it) } ?: default
 
         private const val KEY_INITIALIZED = "layoutInitialized"
         const val FILE = "oneform"
@@ -202,5 +243,6 @@ class Prefs(context: Context) {
         private val LABEL_COLORS = setOf("auto", "light", "dark")
         private val BACKINGS = setOf("shadow", "pill", "none")
         private val SHAPES = setOf("system", "circle", "squircle", "rounded")
+        private val BADGES = setOf("off", "dots", "counts")
     }
 }

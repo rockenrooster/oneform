@@ -254,6 +254,9 @@ class FolderView(context: Context, private val dragLayer: DragLayer, private val
         contentDescription = context.getString(R.string.folder_items, f.title.ifEmpty { context.getString(R.string.folder_hint) }, n)
     }
 
+    /** The open folder's icons (badges, suspended state). */
+    fun childIcons(): List<IconView> = pager.pages.flatMap { p -> (0 until p.childCount).mapNotNull { p.getChildAt(it) as? IconView } }
+
     /** Centred on the folder icon, inside the screen and above the keyboard. */
     private fun position() {
         val a = anchor ?: return

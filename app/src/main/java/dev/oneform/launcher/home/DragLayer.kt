@@ -44,6 +44,18 @@ class DragLayer(context: Context) : FrameLayout(context) {
     var onOutsideDown: ((MotionEvent) -> Boolean)? = null
     private var swallowing = false
 
+    /**
+     * Set after a long-press that may not start a drag (layout locked, private-space app): called once when that
+     * finger moves past the slop, then cleared; also cleared when the finger lifts (DESIGN 11 "a drag attempt").
+     */
+    var moveWatcher: (() -> Unit)? = null
+
+    /**
+     * A long-press in this touch stream opened a menu without a drag (layout locked, private-space app): the rest of
+     * the stream is not a home gesture (no drawer, no swipe-down action). Reset at the next ACTION_DOWN.
+     */
+    var streamClaimed = false
+
     /** Edit mode starts drags on movement (DESIGN 6); returns true when it started one from [MotionEvent]. */
     var editDragStarter: ((MotionEvent) -> Boolean)? = null
 
@@ -113,6 +125,16 @@ class DragLayer(context: Context) : FrameLayout(context) {
         router.onTouchEvent(ev)
         lastX = ev.x
         lastY = ev.y
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) streamClaimed = false
+        moveWatcher?.let { w ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_MOVE -> if (router.decision != GestureRouter.Decision.NONE) {
+                    moveWatcher = null
+                    w()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> moveWatcher = null
+            }
+        }
         if (dragHandler?.isDragging != true && onPinchIn != null) scaleDetector.onTouchEvent(ev)
         return super.dispatchTouchEvent(ev)
     }

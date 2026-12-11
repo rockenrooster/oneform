@@ -80,6 +80,8 @@ class PopupMenu(context: Context, private val dragLayer: DragLayer) : LinearLayo
     fun show(iconBounds: RectF, actions: List<Action>) {
         anchorBounds = RectF(iconBounds)
         shortcutsBox.removeAllViews()
+        notificationRow?.let { removeView(it) }
+        notificationRow = null
         hairline.visibility = View.GONE
         actionBar.removeAllViews()
         for (a in actions) actionBar.addView(actionButton(a), LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
@@ -94,10 +96,49 @@ class PopupMenu(context: Context, private val dragLayer: DragLayer) : LinearLayo
             .withLayer().withEndAction(null).start()
     }
 
+    private var notificationRow: View? = null
+
+    /**
+     * The app's newest notification as the menu's first row (PLAN 10 T1): its title and text; a tap opens it.
+     * Call after [show] and before [setShortcuts].
+     */
+    fun setNotification(title: CharSequence, text: CharSequence?, count: Int, onClick: () -> Unit) {
+        notificationRow?.let { removeView(it) }
+        val row = LinearLayout(context).apply {
+            orientation = VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dpi(56f)
+            setPadding(dpi(16f), dpi(8f), dpi(12f), dpi(8f))
+            background = StateLayerDrawable(context.dp(Dimens.R_MD), 0, palette.onSurface, palette.accent, context.dp(Dimens.RING))
+            isFocusable = true
+            contentDescription = listOfNotNull(title, text).joinToString(", ")
+            setOnClickListener { onClick() }
+        }
+        row.addView(TextView(context).apply {
+            this.text = if (count > 1) "$title  ·  $count" else title
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TypeScale.BODY)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(palette.onSurface)
+            setSingleLine()
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        if (!text.isNullOrEmpty()) row.addView(TextView(context).apply {
+            this.text = text
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TypeScale.LABEL_SMALL + 1f)
+            setTextColor(palette.onSurfaceVariant)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        addView(row, 0, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        notificationRow = row
+        hairline.visibility = View.VISIBLE
+        if (isShowing) position()
+    }
+
     fun setShortcuts(list: List<Pair<ShortcutInfo, Bitmap?>>, handler: ShortcutHandler) {
         shortcutsBox.removeAllViews()
         for ((info, icon) in list) shortcutsBox.addView(shortcutRow(info, icon, handler), LayoutParams(LayoutParams.MATCH_PARENT, dpi(48f)))
-        hairline.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+        hairline.visibility = if (list.isEmpty() && notificationRow == null) View.GONE else View.VISIBLE
         if (isShowing) position()
     }
 

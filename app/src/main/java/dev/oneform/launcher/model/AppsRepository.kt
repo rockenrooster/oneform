@@ -1,30 +1,79 @@
 package dev.oneform.launcher.model
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
+import android.content.pm.PackageInstaller
+import android.os.Build
 import android.os.Handler
 import android.os.Process
 import android.os.UserHandle
+import android.os.UserManager
 import java.text.Collator
+import java.util.concurrent.Executor
 
 /**
- * Launchable apps from `LauncherApps`, on the model thread only. Phase 01: the main profile; work profile and private
- * space come in phase 10.
+ * Launchable apps from `LauncherApps`, on the model thread only: the main user, work profiles and (API 35+, while
+ * OneForm is the home app) the private space (PLAN 10 T4, R7).
  */
-class AppsRepository(context: Context, private val handler: Handler) {
+class AppsRepository(private val context: Context, private val handler: Handler) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
+    private val userManager = context.getSystemService(UserManager::class.java)
     private val mainUser: UserHandle = Process.myUserHandle()
     private var callback: LauncherApps.Callback? = null
+    private var sessionCallback: PackageInstaller.SessionCallback? = null
+
+    /** A profile and its state, for the drawer's tabs and sections. */
+    data class ProfileState(val user: UserHandle, val profile: Profile, val quiet: Boolean)
+
+    /** Every profile the launcher can see (the main user first). */
+    fun profiles(): List<ProfileState> {
+        val users = runCatching { launcherApps.profiles }.getOrNull() ?: listOf(mainUser)
+        return users.map { u -> ProfileState(u, profileOf(u), u != mainUser && runCatching { userManager.isQuietModeEnabled(u) }.getOrDefault(false)) }
+            .sortedBy { it.profile.ordinal }
+    }
+
+    fun profileOf(user: UserHandle): Profile = when {
+        user == mainUser -> Profile.MAIN
+        Build.VERSION.SDK_INT >= 35 && runCatching {
+            launcherApps.getLauncherUserInfo(user)?.userType == UserManager.USER_TYPE_PROFILE_PRIVATE
+        }.getOrDefault(false) -> Profile.PRIVATE
+        else -> Profile.WORK
+    }
 
     fun loadAll(): List<AppEntry> {
         val collator = Collator.getInstance()
-        return launcherApps.getActivityList(null, mainUser)
-            .map { AppEntry(ComponentKey(it.componentName, it.user), it.label.toString().trim(), it) }
-            .sortedWith { a, b -> collator.compare(a.label, b.label).takeIf { it != 0 } ?: a.key.toString().compareTo(b.key.toString()) }
+        val out = ArrayList<AppEntry>()
+        for (p in profiles()) {
+            val list = runCatching { launcherApps.getActivityList(null, p.user) }.getOrNull() ?: continue
+            for (it in list) {
+                val suspended = it.applicationInfo.flags and ApplicationInfo.FLAG_SUSPENDED != 0
+                out += AppEntry(ComponentKey(it.componentName, it.user), it.label.toString().trim(), it, p.profile, suspended)
+            }
+        }
+        return out.sortedWith { a, b -> collator.compare(a.label, b.label).takeIf { it != 0 } ?: a.key.toString().compareTo(b.key.toString()) }
     }
 
-    /** [onChanged] runs on the model thread with the package that changed (null: several or unknown). */
-    fun listen(onChanged: (String?) -> Unit, onShortcuts: (String, UserHandle) -> Unit = { _, _ -> }) {
+    /** Work profile pause and private space lock (`requestQuietModeEnabled`; the system asks for credentials). */
+    fun setQuietMode(user: UserHandle, quiet: Boolean): Boolean =
+        runCatching { userManager.requestQuietModeEnabled(quiet, user) }.getOrDefault(false)
+
+    /** The private space's settings page, when Android lets the launcher open it (R7: may be refused). */
+    fun privateSpaceSettings(): android.content.IntentSender? =
+        if (Build.VERSION.SDK_INT >= 35) runCatching { launcherApps.privateSpaceSettingsIntent }.getOrNull() else null
+
+    /**
+     * [onChanged] runs on the model thread with the package that changed (null: several, a profile, or unknown).
+     * [onSession]: install sessions (progress for pending icons), on the model thread.
+     */
+    fun listen(
+        onChanged: (String?) -> Unit,
+        onShortcuts: (String, UserHandle) -> Unit = { _, _ -> },
+        onSession: (String, UserHandle, Float?) -> Unit = { _, _, _ -> },
+    ) {
         if (callback != null) return
         val cb = object : LauncherApps.Callback() {
             override fun onShortcutsChanged(
@@ -42,5 +91,45 @@ class AppsRepository(context: Context, private val handler: Handler) {
         }
         callback = cb
         launcherApps.registerCallback(cb, handler)
+
+        // Profiles: added, removed, paused, resumed, locked, unlocked.
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_MANAGED_PROFILE_ADDED)
+            addAction(Intent.ACTION_MANAGED_PROFILE_REMOVED)
+            addAction(Intent.ACTION_MANAGED_PROFILE_AVAILABLE)
+            addAction(Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE)
+            addAction(Intent.ACTION_MANAGED_PROFILE_UNLOCKED)
+            if (Build.VERSION.SDK_INT >= 35) {
+                addAction(Intent.ACTION_PROFILE_ADDED)
+                addAction(Intent.ACTION_PROFILE_REMOVED)
+                addAction(Intent.ACTION_PROFILE_AVAILABLE)
+                addAction(Intent.ACTION_PROFILE_UNAVAILABLE)
+            }
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) = onChanged(null)
+        }
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, null, handler, Context.RECEIVER_NOT_EXPORTED)
+        else context.registerReceiver(receiver, filter, null, handler)
+
+        // Install sessions (DESIGN 11 "App being installed"): progress by package.
+        val executor = Executor { handler.post(it) }
+        val sessions = object : PackageInstaller.SessionCallback() {
+            private val byId = HashMap<Int, Pair<String, UserHandle>>()
+            private fun info(id: Int): Pair<String, UserHandle>? = byId[id] ?: runCatching {
+                launcherApps.allPackageInstallerSessions.firstOrNull { it.sessionId == id }
+            }.getOrNull()?.let { s -> s.appPackageName?.let { it to (s.user) } }?.also { byId[id] = it }
+            override fun onCreated(sessionId: Int) { info(sessionId)?.let { onSession(it.first, it.second, 0f) } }
+            override fun onBadgingChanged(sessionId: Int) = Unit
+            override fun onActiveChanged(sessionId: Int, active: Boolean) = Unit
+            override fun onProgressChanged(sessionId: Int, progress: Float) {
+                info(sessionId)?.let { onSession(it.first, it.second, progress) }
+            }
+            override fun onFinished(sessionId: Int, success: Boolean) {
+                (byId.remove(sessionId) ?: info(sessionId))?.let { onSession(it.first, it.second, null) }
+            }
+        }
+        sessionCallback = sessions
+        runCatching { launcherApps.registerPackageInstallerSessionCallback(executor, sessions) }
     }
 }

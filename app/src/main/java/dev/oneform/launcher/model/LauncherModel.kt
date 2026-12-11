@@ -52,6 +52,12 @@ class LauncherModel(
         fun bindHiddenApps(hidden: List<AppEntry>) {}
         /** A one-line notice for the home snackbar (DESIGN 11), e.g. the icon pack was removed. */
         fun showMessage(text: String) {}
+        /** The profiles (main, work, private) and whether each is paused or locked (phase 10). */
+        fun bindProfiles(profiles: List<AppsRepository.ProfileState>) {}
+        /** Install progress (0..1) by package and user, for pending icons (DESIGN 11). */
+        fun bindInstallProgress(progress: Map<Pair<String, android.os.UserHandle>, Float>) {}
+        /** "Add new apps to home" placed an app (PLAN 10 T3): snackbar with Undo. */
+        fun appAutoAdded(title: String, itemId: Long) {}
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -80,6 +86,9 @@ class LauncherModel(
     private var restoreThisLoad = false
     private val backups by lazy { dev.oneform.launcher.backup.BackupStore(context) }
     private val refreshTask = Runnable { refreshApps() }
+    private var profiles: List<AppsRepository.ProfileState> = emptyList()
+    private val installProgress = HashMap<Pair<String, android.os.UserHandle>, Float>()
+    private val installTracker = dev.oneform.launcher.core.install.InstallTracker<android.os.UserHandle>(System::currentTimeMillis)
 
     /** The last settings snapshot, readable from any thread. */
     @Volatile var currentSettings = Settings()
@@ -176,17 +185,23 @@ class LauncherModel(
             restoreThisLoad = false
             prefs.restorePending = false
         }
-        repo().listen({ scheduleRefresh() }, { pkg, user -> handler.post { refreshShortcuts(pkg, user) } })
+        repo().listen({ scheduleRefresh() }, { pkg, user -> handler.post { refreshShortcuts(pkg, user) } }) { pkg, user, p ->
+            if (p == null) installProgress.remove(pkg to user) else installProgress[pkg to user] = p
+            val snapshot = HashMap(installProgress)
+            post { it.bindInstallProgress(snapshot) }
+        }
+        placeNewApps()
     }
 
     /** Apps from `LauncherApps` with the user's label overrides applied (phase 04 "Edit"). */
     private fun loadApps(): List<AppEntry> {
+        profiles = repo().profiles()
         val list = repo().loadAll()
         if (labelOverrides.isEmpty()) return list
         val collator = java.text.Collator.getInstance()
         return list.map { e ->
             labelOverrides[e.key.component.flattenToString() to serials.serial(e.key.user)]
-                ?.let { AppEntry(e.key, it, e.info) } ?: e
+                ?.let { e.withLabel(it) } ?: e
         }.sortedWith { a, b -> collator.compare(a.label, b.label) }
     }
 
@@ -197,11 +212,86 @@ class LauncherModel(
         postUsage()
     }
 
-    /** The drawer's apps without the hidden ones, and the hidden ones for their own list (phase 09). */
+    /**
+     * The drawer's apps without the hidden ones, and the hidden ones for their own list (phase 09). Apps of a paused
+     * work profile or a locked private space are left out (their tab or section says why, DESIGN 11), so search never
+     * shows them.
+     */
     private fun postApps() {
-        val (hidden, shown) = apps.partition { (it.key.component.flattenToString() to serials.serial(it.key.user)) in hiddenKeys }
+        val quiet = profiles.filter { it.quiet }.map { it.user }.toSet()
+        val available = if (quiet.isEmpty()) apps else apps.filter { it.key.user !in quiet }
+        val (hidden, shown) = available.partition { (it.key.component.flattenToString() to serials.serial(it.key.user)) in hiddenKeys }
+        val states = profiles
+        post { it.bindProfiles(states) }
         post { it.bindApps(shown) }
         post { it.bindHiddenApps(hidden) }
+    }
+
+    /** Pause or resume the work profile, lock or unlock the private space (the system may ask for credentials). */
+    fun setQuietMode(user: android.os.UserHandle, quiet: Boolean) = handler.post {
+        repo().setQuietMode(user, quiet)
+        scheduleRefresh()
+    }
+
+    // ---- new apps (PLAN 10 T3) -------------------------------------------------------------------------------------
+
+    /** `ACTION_SESSION_COMMITTED` (SessionCommitReceiver): remembered, then placed once the app is launchable. */
+    fun onSessionCommitted(packageName: String, user: android.os.UserHandle, installReason: Int) = handler.post {
+        if (!loaded) load()
+        if (installTracker.onCommitted(dev.oneform.launcher.core.install.InstallTracker.App(packageName, user), installReason)) {
+            Log.i(TAG, "user install committed: $packageName")
+            placeNewApps()
+        }
+    }
+
+    private fun placeNewApps() {
+        if (!loaded || installTracker.pendingCount == 0) return
+        val pm = context.packageManager
+        val ready = installTracker.ready(
+            enabled = settings.addNewApps,
+            facts = { a ->
+                val entry = apps.firstOrNull { it.packageName == a.packageName && it.key.user == a.user }
+                val main = a.user == android.os.Process.myUserHandle()
+                val info = if (main) runCatching { pm.getPackageInfo(a.packageName, 0) }.getOrNull() else null
+                // The commit often arrives before onPackageAdded refreshed [apps]: a package with launcher activities
+                // that the list doesn't show yet is waited for (the refresh calls this again).
+                val launchableNow = entry == null && info != null && runCatching {
+                    context.getSystemService(android.content.pm.LauncherApps::class.java).getActivityList(a.packageName, a.user).isNotEmpty()
+                }.getOrDefault(false)
+                when {
+                    entry == null && info == null -> null   // not installed yet
+                    launchableNow -> null
+                    entry == null -> dev.oneform.launcher.core.install.InstallTracker.PackageFacts(info!!.firstInstallTime, info.lastUpdateTime, false)
+                    else -> dev.oneform.launcher.core.install.InstallTracker.PackageFacts(
+                        info?.firstInstallTime ?: entry.info.firstInstallTime, info?.lastUpdateTime ?: entry.info.firstInstallTime,
+                        entry.profile != Profile.PRIVATE,   // private-space apps never go on home
+                    )
+                }
+            },
+            onHome = { a -> items.any { it is AppItem && it.key.packageName == a.packageName && it.key.user == a.user } },
+        )
+        for (a in ready) {
+            val entry = apps.firstOrNull { it.packageName == a.packageName && it.key.user == a.user } ?: continue
+            val pages = (0 until pageCount).map { p ->
+                dev.oneform.launcher.core.grid.Occupancy.of(settings.cols * 2, settings.rows * 2,
+                    items.filter { it.container == ItemInfo.CONTAINER_WORKSPACE && it.page == p }.map { it.rect })
+            }
+            val place = dev.oneform.launcher.core.grid.AutoPlacer.place(pages, 2, 2, settings.defaultPage)
+            val id = itemDao.insert(appRow(entry.key, entry.label, ItemInfo.CONTAINER_WORKSPACE, place.page, place.rect.x, place.rect.y))
+            loadItems()
+            post { it.bindLayout(visibleLayout(), complete = true) }
+            Log.i(TAG, "added new app ${entry.packageName} at page ${place.page}")
+            post { it.appAutoAdded(entry.label, id) }
+        }
+    }
+
+    /** Undo of an automatic placement: the icon goes, nothing else changes. */
+    fun removeAutoAdded(id: Long) = handler.post {
+        if (!loaded) return@post
+        itemDao.delete(listOf(id))
+        items.removeAll { it.id == id }
+        updatePageCount()
+        post { it.bindLayout(visibleLayout(), complete = true) }
     }
 
     /** Labels, hidden flags and icon choices from `overrides`. */
@@ -359,7 +449,11 @@ class LauncherModel(
         val installed = HashMap<String, Long>()
         @Suppress("DEPRECATION")
         val flags = PackageManager.MATCH_DISABLED_COMPONENTS or PackageManager.MATCH_DISABLED_UNTIL_USED_COMPONENTS
-        for (p in pm.getInstalledPackages(flags)) installed[p.packageName] = p.lastUpdateTime
+        // Archived apps (API 35) are still installed for the launcher: their icons stay and a tap unarchives (R7).
+        val list = if (android.os.Build.VERSION.SDK_INT >= 35) {
+            pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(flags.toLong() or PackageManager.MATCH_ARCHIVED_PACKAGES))
+        } else pm.getInstalledPackages(flags)
+        for (p in list) installed[p.packageName] = p.lastUpdateTime
         val byKey = apps.associateBy { it.key }
         launchable = byKey.keys
 
@@ -516,6 +610,7 @@ class LauncherModel(
     private fun refreshApps() {
         apps = loadApps()
         reconcile()
+        placeNewApps()
     }
 
     // ---- settings and edits ------------------------------------------------------------------------------------
@@ -549,6 +644,11 @@ class LauncherModel(
         post { it.bindSettings(next) }
         main.post { settingsListeners.forEach { it(next) } }
         post { it.bindLayout(visibleLayout(), complete = true) }
+        // Badges Off unbinds the notification listener; on again, Android binds it again (PLAN 10 T1).
+        if (next.badges != prev.badges) {
+            if (next.badges == "off") dev.oneform.launcher.notify.BadgeListenerService.unbind()
+            else if (prev.badges == "off") dev.oneform.launcher.notify.BadgeListenerService.rebind(context)
+        }
         val style = styleFor(next)
         if (iconSizePx(next) != iconSizePx(prev) || style != icons.style) {
             icons.sizePx = iconSizePx(next)
@@ -973,16 +1073,18 @@ class LauncherModel(
         post { it.bindLayout(visibleLayout(), complete = true) }
     }
 
-    /** A folder of [n] apps at the first free cell of page 0 (paging test). */
-    fun debugFolder(n: Int) = handler.post {
+    /** A folder of [n] apps (or of [packages]) at the first free cell of [page] (paging and badge tests). */
+    fun debugFolder(n: Int, packages: List<String> = emptyList(), page: Int = 0, title: String = "Many") = handler.post {
         if (!loaded || apps.isEmpty()) return@post
         val occ = dev.oneform.launcher.core.grid.Occupancy.of(settings.cols * 2, settings.rows * 2,
-            items.filter { it.container == ItemInfo.CONTAINER_WORKSPACE && it.page == 0 }.map { it.rect })
+            items.filter { it.container == ItemInfo.CONTAINER_WORKSPACE && it.page == page }.map { it.rect })
         val r = occ.firstFree(2, 2) ?: return@post
+        val chosen = if (packages.isEmpty()) List(n) { apps[it % apps.size] }
+        else packages.mapNotNull { p -> apps.firstOrNull { it.packageName == p && it.profile == Profile.MAIN } }
         itemDao.inTransaction {
-            val fid = itemDao.insert(ItemRow(type = ItemRow.TYPE_FOLDER, container = ItemInfo.CONTAINER_WORKSPACE, page = 0, x = r.x, y = r.y, title = "Many"))
-            for (i in 0 until n) {
-                val e = apps[i % apps.size]
+            val fid = itemDao.insert(ItemRow(type = ItemRow.TYPE_FOLDER, container = ItemInfo.CONTAINER_WORKSPACE, page = page, x = r.x, y = r.y, title = title))
+            for (i in chosen.indices) {
+                val e = chosen[i]
                 itemDao.insert(appRow(e.key, e.label, fid.toInt(), 0, 0, 0).copy(rank = i))
             }
         }

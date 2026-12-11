@@ -62,7 +62,19 @@ class DrawerView(
         fun openHiddenApps()
         /** First search: index shortcuts (in the background) and call [setShortcuts]. */
         fun loadShortcuts()
+        /** Pause or resume the work profile; lock or unlock the private space (PLAN 10 T4). */
+        fun setQuiet(user: android.os.UserHandle, quiet: Boolean)
+        /** The private space's settings, or null when Android does not let the launcher open them. */
+        fun privateSettings(): (() -> Unit)?
     }
+
+    /** Work profile tabs and the private-space section (DESIGN 8, 11). */
+    private var profiles: List<dev.oneform.launcher.model.AppsRepository.ProfileState> = emptyList()
+    private var tab = dev.oneform.launcher.model.Profile.MAIN
+    private val tabs = LinearLayout(context)
+    private val tabPersonal = TextView(context)
+    private val tabWork = TextView(context)
+    private val hasWork: Boolean get() = profiles.any { it.profile == dev.oneform.launcher.model.Profile.WORK }
 
     private val fieldBox = LinearLayout(context)
     /**
@@ -129,6 +141,63 @@ class DrawerView(
         addView(rail, LayoutParams(dp(130f).roundToInt(), LayoutParams.MATCH_PARENT, Gravity.END))
         buildField()
         addView(fieldBox, LayoutParams(LayoutParams.MATCH_PARENT, dp(Dimens.DRAWER_FIELD_H).roundToInt()))
+        buildTabs()
+        addView(tabs, LayoutParams(LayoutParams.MATCH_PARENT, dp(48f).roundToInt()))
+    }
+
+    private fun buildTabs() {
+        tabs.orientation = LinearLayout.HORIZONTAL
+        tabs.visibility = View.GONE
+        for ((view, profile, text) in listOf(
+            Triple(tabPersonal, dev.oneform.launcher.model.Profile.MAIN, R.string.tab_personal),
+            Triple(tabWork, dev.oneform.launcher.model.Profile.WORK, R.string.tab_work),
+        )) {
+            view.setText(text)
+            view.setTextSize(TypedValue.COMPLEX_UNIT_SP, TypeScale.BODY)
+            view.typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            view.gravity = Gravity.CENTER
+            view.isFocusable = true
+            view.setOnClickListener { selectTab(profile) }
+            tabs.addView(view, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                marginStart = dp(4f).roundToInt(); marginEnd = dp(4f).roundToInt()
+            })
+        }
+    }
+
+    private fun selectTab(p: dev.oneform.launcher.model.Profile) {
+        if (tab == p) return
+        tab = p
+        styleTabs()
+        if (query.isEmpty()) {
+            render()
+            scrollToTop()
+        }
+    }
+
+    /** Segmented tabs (DESIGN 2.7 chip states): the selected one on `accent-container`. */
+    private fun styleTabs() {
+        for ((view, p) in listOf(tabPersonal to dev.oneform.launcher.model.Profile.MAIN, tabWork to dev.oneform.launcher.model.Profile.WORK)) {
+            val on = tab == p
+            view.isSelected = on
+            view.setTextColor(if (on) palette.onAccentContainer else palette.onSurfaceVariant)
+            view.background = StateLayerDrawable(dp(24f), if (on) palette.accentContainer else 0, palette.accent, palette.accent, dp(Dimens.RING))
+        }
+    }
+
+    /** `dump`: each profile, paused or locked, and its apps in the drawer; the tab shown. */
+    fun profileSummary(): List<String> = profiles.map { p ->
+        "${p.profile}:quiet=${p.quiet}:apps=${apps.count { it.key.user == p.user }}"
+    } + "tab=$tab"
+
+    /** Debug command `tab`: Personal or Work. */
+    fun showTab(work: Boolean) = selectTab(if (work) dev.oneform.launcher.model.Profile.WORK else dev.oneform.launcher.model.Profile.MAIN)
+
+    fun setProfiles(list: List<dev.oneform.launcher.model.AppsRepository.ProfileState>) {
+        val hadWork = hasWork
+        profiles = list
+        if (!hasWork) tab = dev.oneform.launcher.model.Profile.MAIN
+        if (hadWork != hasWork) applyInsets()
+        render()
     }
 
     private fun buildField() {
@@ -207,6 +276,7 @@ class DrawerView(
         more.setImageDrawable(GlyphDrawable(Glyph.MORE, dp(24f).roundToInt(), palette.onSurfaceVariant))
         more.background = StateLayerDrawable(dp(24f), 0, palette.onSurface, palette.accent, dp(Dimens.RING))
         rail.setPalette(palette)
+        styleTabs()
         adapter.styler = { view ->
             view.applyStyle(
                 iconPx = metrics.drawerIconPx, labelTextPx = metrics.labelTextPx, labelLinePx = metrics.labelLinePx,
@@ -222,7 +292,12 @@ class DrawerView(
         val fieldTop = insets.top + dp(Dimens.WORKSPACE_TOP_GAP)
         val side = dp(Dimens.DRAWER_FIELD_SIDE).roundToInt()
         (fieldBox.layoutParams as LayoutParams).setMargins(insets.left + side, fieldTop.roundToInt(), insets.right + side, 0)
-        val gridTop = (fieldTop + dp(Dimens.DRAWER_FIELD_H) + dp(Dimens.DRAWER_GRID_GAP)).roundToInt()
+        // Personal | Work under the field when a work profile exists (DESIGN 8).
+        val tabsTop = fieldTop + dp(Dimens.DRAWER_FIELD_H) + dp(8f)
+        tabs.visibility = if (hasWork && query.isEmpty() && !hiddenMode) View.VISIBLE else View.GONE
+        (tabs.layoutParams as LayoutParams).setMargins(insets.left + side, tabsTop.roundToInt(), insets.right + side, 0)
+        val tabsH = if (tabs.visibility == View.VISIBLE) dp(56f) else 0f
+        val gridTop = (fieldTop + dp(Dimens.DRAWER_FIELD_H) + dp(Dimens.DRAWER_GRID_GAP) + tabsH).roundToInt()
         list.setPadding(
             insets.left + dp(Dimens.DRAWER_SIDE).roundToInt(), gridTop,
             insets.right + dp(Dimens.DRAWER_RAIL + Dimens.DRAWER_SIDE).roundToInt(), insets.bottom + dp(Dimens.DRAWER_SIDE).roundToInt(),
@@ -292,13 +367,47 @@ class DrawerView(
     private fun render() {
         val q = query
         clear.visibility = if (q.isEmpty()) View.GONE else View.VISIBLE
+        val tabsShown = tabs.visibility == View.VISIBLE
+        if (tabsShown != (hasWork && q.isEmpty() && !hiddenMode)) applyInsets()
         if (q.isBlank()) renderBrowse() else renderSearch(q)
     }
 
-    private fun sortedApps(): List<AppEntry> = when (settings.drawerSort) {
-        "used" -> apps.sortedWith(compareByDescending<AppEntry> { usage[it.key]?.launches ?: 0 }.thenBy { it.label.lowercase() })
-        "recent" -> apps.sortedByDescending { it.info.firstInstallTime }
-        else -> apps
+    private fun sortedApps(list: List<AppEntry>): List<AppEntry> = when (settings.drawerSort) {
+        "used" -> list.sortedWith(compareByDescending<AppEntry> { usage[it.key]?.launches ?: 0 }.thenBy { it.label.lowercase() })
+        "recent" -> list.sortedByDescending { it.info.firstInstallTime }
+        else -> list
+    }
+
+    /** The Work tab (DESIGN 11): paused -> the message and "Turn on"; else its apps and "Pause work apps". */
+    private fun renderWork() {
+        val work = profiles.firstOrNull { it.profile == dev.oneform.launcher.model.Profile.WORK }
+        val rows = ArrayList<DrawerRow>()
+        if (work == null || work.quiet) {
+            rows += DrawerRow.Message(context.getString(R.string.work_paused))
+            if (work != null) rows += DrawerRow.Action(context.getString(R.string.work_turn_on)) { host.setQuiet(work.user, false) }
+        } else {
+            sortedApps(apps.filter { it.profile == dev.oneform.launcher.model.Profile.WORK }).forEach { rows += DrawerRow.App(it) }
+            rows += DrawerRow.Action(context.getString(R.string.work_pause)) { host.setQuiet(work.user, true) }
+        }
+        sectionStarts = IntArray(0)
+        rail.setLetters(emptyList())
+        lastResults = emptyList()
+        adapter.submit(rows)
+    }
+
+    /** The private space at the end of Personal (DESIGN 8, 11): locked -> one row with "Unlock". */
+    private fun privateRows(): List<DrawerRow> {
+        val p = profiles.firstOrNull { it.profile == dev.oneform.launcher.model.Profile.PRIVATE } ?: return emptyList()
+        val rows = ArrayList<DrawerRow>()
+        rows += DrawerRow.Divider
+        val settings = host.privateSettings()
+        if (p.quiet) {
+            rows += DrawerRow.Header(context.getString(R.string.private_space), context.getString(R.string.unlock), { host.setQuiet(p.user, false) }, null)
+        } else {
+            rows += DrawerRow.Header(context.getString(R.string.private_space), context.getString(R.string.private_lock), { host.setQuiet(p.user, true) }, settings)
+            apps.filter { it.profile == dev.oneform.launcher.model.Profile.PRIVATE }.forEach { rows += DrawerRow.App(it) }
+        }
+        return rows
     }
 
     private fun renderBrowse() {
@@ -313,9 +422,14 @@ class DrawerView(
             adapter.submit(rows)
             return
         }
-        val rows = ArrayList<DrawerRow>(apps.size + 8)
+        if (hasWork && tab == dev.oneform.launcher.model.Profile.WORK) {
+            renderWork()
+            return
+        }
+        val personal = if (profiles.size <= 1) apps else apps.filter { it.profile == dev.oneform.launcher.model.Profile.MAIN }
+        val rows = ArrayList<DrawerRow>(personal.size + 8)
         if (settings.frequentRow && settings.drawerSort != "used") {
-            val top = apps.filter { (usage[it.key]?.launches ?: 0) > 0 }
+            val top = personal.filter { (usage[it.key]?.launches ?: 0) > 0 }
                 .sortedByDescending { usage[it.key]?.launches ?: 0 }.take(columns)
             if (top.isNotEmpty()) {
                 top.forEach { rows += DrawerRow.App(it) }
@@ -323,8 +437,9 @@ class DrawerView(
             }
         }
         val start = rows.size
-        val sorted = sortedApps()
+        val sorted = sortedApps(personal)
         sorted.forEach { rows += DrawerRow.App(it) }
+        rows += privateRows()
         // Letter rail only for A to Z.
         if (settings.drawerSort == "az") {
             val letters = ArrayList<String>()

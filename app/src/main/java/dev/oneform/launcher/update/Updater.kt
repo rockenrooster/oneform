@@ -55,7 +55,8 @@ interface UpdateHttp {
 class Updater(
     private val currentBuild: Int,
     private val repo: String,
-    private val dir: File,
+    /** Where downloads go; read on the IO scope only (the first `cacheDir` access touches the disk). */
+    private val dirOf: () -> File,
     private val http: UpdateHttp,
     /** null when the APK is ours, signed with our key and newer; otherwise why not (needs Android). */
     private val verifyPackage: (File) -> String?,
@@ -76,7 +77,7 @@ class Updater(
     val lastResult: StateFlow<Pair<Long, Boolean>?> = _lastResult
 
     init {
-        scope.launch { dir.listFiles()?.forEach { it.delete() } }   // what an earlier version left
+        scope.launch { dirOf().listFiles()?.forEach { it.delete() } }   // what an earlier version left
     }
 
     /**
@@ -112,6 +113,7 @@ class Updater(
     }
 
     suspend fun downloadNow(release: Release) {
+        val dir = dirOf()
         dir.mkdirs()
         val part = File(dir, "oneform-${release.build}.apk.part")
         val apk = File(dir, "oneform-${release.build}.apk")

@@ -56,6 +56,17 @@ class StateController(
     var drawerBack: () -> Boolean = { false }
     var onStateChanged: ((State) -> Unit)? = null
 
+    /**
+     * Gestures (DESIGN 5, PLAN 10 T2): swipe up tracks the drawer when its action is the drawer; otherwise swipes up
+     * and down on home are flicks that run [onFlick] on release (at least 48 dp, or a fling).
+     */
+    var swipeUpOpensDrawer = true
+    var swipeUpEnabled = true
+    var swipeDownEnabled = true
+    var onFlick: ((up: Boolean) -> Unit)? = null
+    private var flicking = false
+    private var flickUp = false
+
     private var dragging = false
     private var dragStartY = 0f
     private var dragStartProgress = 0f
@@ -111,12 +122,43 @@ class StateController(
             }
             return false
         }
-        if (dragging) return true
+        if (dragging || flicking) return true
         if (shouldStartDrag()) {
             beginDrag(ev)
             return true
         }
+        if (shouldStartFlick()) {
+            beginFlick()
+            return true
+        }
         return false
+    }
+
+    private fun shouldStartFlick(): Boolean {
+        if (state != State.HOME || progress != 0f || drawerBlocked() || onFlick == null) return false
+        return when (dragLayer.router.decision) {
+            GestureRouter.Decision.UP -> !swipeUpOpensDrawer && swipeUpEnabled
+            GestureRouter.Decision.DOWN -> swipeDownEnabled
+            else -> false
+        }
+    }
+
+    private fun beginFlick() {
+        flicking = true
+        flickUp = dragLayer.router.decision == GestureRouter.Decision.UP
+    }
+
+    private fun endFlick(ev: MotionEvent, cancelled: Boolean) {
+        flicking = false
+        if (cancelled) return
+        val vt = velocity
+        vt?.computeCurrentVelocity(1000)
+        val vy = vt?.yVelocity ?: 0f
+        val dy = ev.y - dragLayer.router.downY
+        val fling = dragLayer.dp(Motion.DRAWER_FLING_DP_S)
+        val far = dragLayer.dp(48f)
+        val done = if (flickUp) dy < -far || vy < -fling else dy > far || vy > fling
+        if (done) onFlick?.invoke(flickUp)
     }
 
     override fun onTouch(ev: MotionEvent): Boolean {
@@ -124,15 +166,19 @@ class StateController(
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> return true
             MotionEvent.ACTION_MOVE -> {
-                if (!dragging && shouldStartDrag()) beginDrag(ev)
+                if (!dragging && !flicking) {
+                    if (shouldStartDrag()) beginDrag(ev) else if (shouldStartFlick()) beginFlick()
+                }
                 if (dragging) setProgress((dragStartProgress + (dragStartY - ev.y) / dragRange()).coerceIn(0f, 1f))
             }
             MotionEvent.ACTION_UP -> if (dragging) {
                 endDrag(cancelled = false)
+            } else if (flicking) {
+                endFlick(ev, cancelled = false)
             } else if (dragLayer.router.decision == GestureRouter.Decision.NONE) {
                 onTapOutside?.invoke()
             }
-            MotionEvent.ACTION_CANCEL -> if (dragging) endDrag(cancelled = true)
+            MotionEvent.ACTION_CANCEL -> if (dragging) endDrag(cancelled = true) else if (flicking) endFlick(ev, cancelled = true)
         }
         return true
     }
@@ -140,7 +186,7 @@ class StateController(
     private fun shouldStartDrag(): Boolean {
         val d = dragLayer.router.decision
         return when (state) {
-            State.HOME -> d == GestureRouter.Decision.UP && progress == 0f && !drawerBlocked()
+            State.HOME -> d == GestureRouter.Decision.UP && swipeUpOpensDrawer && progress == 0f && !drawerBlocked()
             State.DRAWER -> d == GestureRouter.Decision.DOWN && !drawer.canScrollUp()
         }
     }

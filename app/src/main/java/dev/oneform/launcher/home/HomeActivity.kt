@@ -16,6 +16,7 @@ import android.window.OnBackInvokedDispatcher
 import dev.oneform.launcher.core.grid.CellRect
 import dev.oneform.launcher.core.grid.GridMigration
 import androidx.core.view.ViewCompat
+import dev.oneform.launcher.gestures.GestureAction
 import dev.oneform.launcher.gestures.GestureRouter
 import dev.oneform.launcher.ui.Motion
 import kotlin.math.roundToInt
@@ -79,6 +80,18 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     private var started = false
     private var lastImportToken = 0L
     private val handoffAvailable = HashMap<Boolean, Boolean>()
+    /** Null until a launch of the private space's settings was tried (R7: Android may refuse it). */
+    private var privateSettingsAvailable: Boolean? = null
+    /** Phase 10: suspended apps, install progress, the badge listener, and a placement waiting for a resume. */
+    private var suspendedKeys: Set<ComponentKey> = emptySet()
+    private var installProgress: Map<Pair<String, android.os.UserHandle>, Float> = emptyMap()
+    private var resumed = false
+    private var pendingAdded: Pair<String, Long>? = null
+    private val badgeListener: (Map<dev.oneform.launcher.core.badges.BadgeTable.App<android.os.UserHandle>, dev.oneform.launcher.notify.BadgeRepository.Badge>) -> Unit =
+        { views?.let { applyBadges(it) } }
+    private var lastTapUp = 0L
+    private var lastTapX = 0f
+    private var lastTapY = 0f
 
     /** The search hand-off rows (DESIGN 8): OneForm has no network access, so the text goes to other apps. */
     private fun handoffIntent(web: Boolean, query: String): Intent =
@@ -188,6 +201,25 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             }
             override fun loadShortcuts() { graph.model.loadSearchShortcuts { list -> views?.drawer?.setShortcuts(list) } }
             override fun openHiddenApps() { views?.let { openHiddenApps(it) } }
+            override fun setQuiet(user: android.os.UserHandle, quiet: Boolean) { graph.model.setQuietMode(user, quiet) }
+            override fun privateSettings(): (() -> Unit)? {
+                // R7: Android 15 gives third-party home apps no intent (null) on some builds: then no button at all.
+                if (privateSettingsAvailable == null) {
+                    privateSettingsAvailable = runCatching { graph.appsRepository.privateSpaceSettings() != null }.getOrDefault(false)
+                }
+                if (privateSettingsAvailable == false) return null
+                return {
+                    val sender = runCatching { graph.appsRepository.privateSpaceSettings() }
+                        .onFailure { Log.w(TAG, "private space settings intent", it) }.getOrNull()
+                    val started = sender?.let { runCatching { startIntentSender(it, null, 0, 0, 0) }.onFailure { e -> Log.w(TAG, "private space settings start", e) } }
+                    val ok = started?.isSuccess == true
+                    Log.i(TAG, "private space settings: sender=${sender != null} started=$ok")
+                    if (!ok) {
+                        privateSettingsAvailable = false
+                        views?.snackbar?.show(getString(R.string.not_available_device))
+                    }
+                }
+            }
         })
         val bar = DropTargetBar(this).apply { applyPalette(palette) }
         val snackbar = Snackbar(this).apply { applyPalette(palette) }
@@ -287,16 +319,21 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         }
         views = v
         workspace.onEmptyLongPress = {
-            if (v.state.state == StateController.State.HOME && v.state.progress == 0f && !v.edit.active) v.edit.enter()
+            if (v.state.state == StateController.State.HOME && v.state.progress == 0f && !v.edit.active) enterEdit(v)
         }
-        workspace.onEmptyTap = { if (v.edit.active) v.edit.deselect() }
+        workspace.onEmptyTap = {
+            if (v.edit.active) v.edit.deselect() else onEmptyTap(v)
+        }
+        state.onFlick = { up -> perform(v, if (up) v.settings.gestureUp else v.settings.gestureDown) }
+        graph.badges.listeners += badgeListener
+        drawer.adapter.badgeOf = { e -> badgeTotal(v, e.packageName, e.key.user) }
         state.drawerBlocked = {
-            v.edit.active || widgetScrollsAt(v, dragLayer.router.downX, dragLayer.router.downY, vertical = true)
+            v.edit.active || dragLayer.streamClaimed || widgetScrollsAt(v, dragLayer.router.downX, dragLayer.router.downY, vertical = true)
         }
         workspace.horizontalBlocked = { widgetScrollsAt(v, dragLayer.router.downX, dragLayer.router.downY, vertical = false) }
         state.onTapOutside = { if (v.edit.active) v.edit.exit() }
         dragLayer.onPinchIn = {
-            if (v.state.state == StateController.State.HOME && v.state.progress == 0f && !v.edit.active) v.edit.enter()
+            if (v.state.state == StateController.State.HOME && v.state.progress == 0f && !v.edit.active) perform(v, v.settings.gesturePinch)
         }
         dragLayer.editDragStarter = { editDragStart(v) }
 
@@ -351,6 +388,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         Log.d(TAG, "teardown ${hashCode()}")
         keepPage = v.workspace.currentPage
         v.hints.stop()
+        graph.badges.listeners -= badgeListener
         graph.model.stop(this)
         releaseFirstDraw()
         dragLayer.touchHandler = null
@@ -372,6 +410,12 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         dev.oneform.launcher.ui.Compat.reduceMotionSetting = settings.reduceMotion
         v.home.darkText = labelsDark(v)
         v.home.restyle()
+        // Gestures (PLAN 10 T2).
+        v.state.swipeUpOpensDrawer = settings.gestureUp == dev.oneform.launcher.gestures.GestureAction.Drawer.value
+        v.state.swipeUpEnabled = settings.gestureUp != dev.oneform.launcher.gestures.GestureAction.None.value
+        v.state.swipeDownEnabled = settings.gestureDown != dev.oneform.launcher.gestures.GestureAction.None.value
+        v.drawer.adapter.badgeCounts = settings.badges == "counts"
+        applyBadges(v)
         updateSystemBars(v, v.state.progress)
         if (fullyDrawnReported) {
             wallpaperPages = -1
@@ -623,6 +667,66 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
 
     override fun bindHiddenApps(hidden: List<AppEntry>) {
         views?.drawer?.setHiddenApps(hidden)
+        hiddenSuspended = hidden.filter { it.suspended }.map { it.key }.toSet()
+        views?.let { updateSuspended(it) }
+    }
+
+    private var shownSuspended: Set<ComponentKey> = emptySet()
+    private var hiddenSuspended: Set<ComponentKey> = emptySet()
+
+    /** Suspended apps on home and in folders (DESIGN 11): 40%, desaturated. */
+    private fun updateSuspended(v: Views) {
+        suspendedKeys = shownSuspended + hiddenSuspended
+        forEachIcon(v) { icon -> icon.suspended = icon.key in suspendedKeys }
+    }
+
+    /** Every icon on home: pages, dock and the open folder. */
+    private fun forEachIcon(v: Views, action: (IconView) -> Unit) {
+        for (p in v.workspace.pages) for (i in 0 until p.childCount) (p.getChildAt(i) as? IconView)?.let(action)
+        for (i in 0 until v.dock.childCount) (v.dock.getChildAt(i) as? IconView)?.let(action)
+        if (v.folder.isOpen) v.folder.childIcons().forEach(action)
+    }
+
+    // ---- badges (PLAN 10 T1) -------------------------------------------------------------------------------------
+
+    private fun badgeTotal(v: Views, pkg: String, user: android.os.UserHandle): Int {
+        if (v.settings.badges == "off") return 0
+        return graph.badges.badges[dev.oneform.launcher.core.badges.BadgeTable.App(pkg, user)]?.count ?: 0
+    }
+
+    private fun badgeFor(v: Views, item: ItemInfo): Int = when (item) {
+        is AppItem -> if (item.restore != 0) 0 else badgeTotal(v, item.key.packageName, item.key.user)
+        is ShortcutItem -> badgeTotal(v, item.packageName, item.user)
+        is FolderItem -> item.children.sumOf { badgeFor(v, it) }   // a dot if any child has one; the sum in count mode
+        else -> 0
+    }
+
+    private fun applyBadges(v: Views) {
+        val counts = v.settings.badges == "counts"
+        forEachIcon(v) { icon -> icon.item?.let { icon.setBadge(badgeFor(v, it), counts) } }
+        v.drawer.adapter.refreshBadges()
+    }
+
+    override fun bindProfiles(profiles: List<dev.oneform.launcher.model.AppsRepository.ProfileState>) {
+        views?.drawer?.setProfiles(profiles)
+    }
+
+    override fun bindInstallProgress(progress: Map<Pair<String, android.os.UserHandle>, Float>) {
+        installProgress = progress
+        val v = views ?: return
+        forEachIcon(v) { icon ->
+            val a = icon.item as? AppItem ?: return@forEachIcon
+            icon.progress = if (a.restore != 0) progress[a.key.packageName to a.key.user] ?: -1f else -1f
+        }
+    }
+
+    /** "Add new apps to home" (PLAN 10 T3): the snackbar now, or on the next resume. */
+    override fun appAutoAdded(title: String, itemId: Long) {
+        if (resumed) showAutoAdded(title, itemId) else pendingAdded = title to itemId
+    }
+
+    private fun showAutoAdded(title: String, itemId: Long) {
+        views?.snackbar?.show(getString(R.string.added_app, title), getString(R.string.undo)) { graph.model.removeAutoAdded(itemId) }
     }
 
     override fun showMessage(text: String) {
@@ -660,6 +764,8 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         val v = views ?: return
         v.appCount = apps.size
         v.drawer.setApps(apps)
+        shownSuspended = apps.filter { it.suspended }.map { it.key }.toSet()
+        updateSuspended(v)
     }
 
     override fun iconsUpdated() {
@@ -679,6 +785,66 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         v.workspace.pages.forEach(::refresh)
         refresh(v.dock)
         v.drawer.adapter.refreshIcons()
+    }
+
+    // ---- gestures (PLAN 10 T2) ------------------------------------------------------------------------------------
+
+    /** Runs a gesture's action (DESIGN 5). Shade and quick settings fall back to a snackbar when Android refuses. */
+    private fun perform(v: Views, value: String) {
+        val a = dev.oneform.launcher.gestures.GestureAction.parse(value) ?: return
+        when (a) {
+            GestureAction.Drawer -> v.state.openDrawer()
+            GestureAction.Search -> {
+                v.state.openDrawer()
+                v.drawer.focusSearch(showKeyboard = true)
+            }
+            GestureAction.Notifications -> if (!dev.oneform.launcher.gestures.SystemActions.expandNotifications(this)) notAvailable(v)
+            GestureAction.QuickSettings -> if (!dev.oneform.launcher.gestures.SystemActions.expandQuickSettings(this)) notAvailable(v)
+            GestureAction.Edit -> enterEdit(v)
+            GestureAction.None -> Unit
+            is dev.oneform.launcher.gestures.GestureAction.App -> {
+                val user = graph.userSerials.user(a.serial)
+                val cn = android.content.ComponentName.unflattenFromString(a.component)
+                if (user == null || cn == null) notAvailable(v)
+                else launch(ComponentKey(cn, user), v.workspace)
+            }
+            is dev.oneform.launcher.gestures.GestureAction.Shortcut -> {
+                val user = graph.userSerials.user(a.serial)
+                if (user == null) notAvailable(v) else launchShortcut(a.packageName, a.id, user, v.workspace)
+            }
+        }
+        if (a != GestureAction.None) dev.oneform.launcher.ui.Haptics.tick(v.workspace)
+    }
+
+    private fun notAvailable(v: Views) = v.snackbar.show(getString(R.string.not_available_device))
+
+    /** A tap on empty space; a second one within the double-tap timeout and slop is the double-tap gesture. */
+    private fun onEmptyTap(v: Views) {
+        if (v.settings.gestureDoubleTap == dev.oneform.launcher.gestures.GestureAction.None.value) return
+        val now = android.os.SystemClock.uptimeMillis()
+        val x = dragLayer.router.downX
+        val y = dragLayer.router.downY
+        val slop = android.view.ViewConfiguration.get(this).scaledDoubleTapSlop
+        if (now - lastTapUp <= android.view.ViewConfiguration.getDoubleTapTimeout() &&
+            kotlin.math.hypot(x - lastTapX, y - lastTapY) <= slop
+        ) {
+            lastTapUp = 0L
+            perform(v, v.settings.gestureDoubleTap)
+        } else {
+            lastTapUp = now
+            lastTapX = x
+            lastTapY = y
+        }
+    }
+
+    // ---- layout lock (PLAN 10 T5, DESIGN 11) -----------------------------------------------------------------------
+
+    private fun enterEdit(v: Views) {
+        if (v.settings.lockLayout) showLocked(v) else if (!v.edit.active) v.edit.enter()
+    }
+
+    private fun showLocked(v: Views) {
+        v.snackbar.show(getString(R.string.layout_locked), getString(R.string.unlock)) { graph.model.setValue("lockLayout", "false") }
     }
 
     // ---- edit mode (phase 03) ----------------------------------------------------------------------------------
@@ -861,6 +1027,14 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         val item = icon.item ?: return
         if (!icon.hasIcon()) return
         v.popup.dismiss(animate = false)
+        if (v.settings.lockLayout && !item.inFolder) {
+            // Layout lock (DESIGN 11): the menu still opens; moving the finger says why nothing moves.
+            dev.oneform.launcher.ui.Haptics.longPress(icon)
+            if (item is AppItem || item is ShortcutItem) showPopup(v, icon, item, null)
+            dragLayer.streamClaimed = true
+            dragLayer.moveWatcher = { v.popup.dismiss(); showLocked(v) }
+            return
+        }
         v.drag.startDrag(icon, item, null)
         if (!v.edit.active && (item is AppItem || item is ShortcutItem)) showPopup(v, icon, item, null)
     }
@@ -869,6 +1043,18 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         val v = views ?: return
         if (!icon.hasIcon()) return
         v.popup.dismiss(animate = false)
+        val private = entry.profile == dev.oneform.launcher.model.Profile.PRIVATE
+        if (private || v.settings.lockLayout) {
+            // Private-space apps never go on home (PLAN 10 T4); a locked layout takes nothing new (DESIGN 11).
+            dev.oneform.launcher.ui.Haptics.longPress(icon)
+            showPopup(v, icon, null, entry)
+            dragLayer.streamClaimed = true
+            dragLayer.moveWatcher = {
+                v.popup.dismiss()
+                if (private) v.snackbar.show(getString(R.string.private_not_on_home)) else showLocked(v)
+            }
+            return
+        }
         v.drag.startDrag(icon, null, DragController.NewItem.App(entry))
         showPopup(v, icon, null, entry)
     }
@@ -899,16 +1085,21 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 is AppItem -> {
                     view.bind(item.key, item.title, if (item.restore != 0) null else graph.iconLoader.peek(item.key))
                     view.pending = item.restore != 0
-                    if (item.restore != 0) view.contentDescription = getString(R.string.app_not_installed, item.title)
+                    if (item.restore != 0) view.setBaseDescription(getString(R.string.app_not_installed, item.title))
                 }
                 is ShortcutItem -> view.bind(null, item.title, item.icon)
                 is FolderItem -> {
                     view.bindFolder(folderLabel(item), previews(item))
-                    view.contentDescription = getString(R.string.folder_items, folderLabel(item), item.children.size)
+                    view.setBaseDescription(getString(R.string.folder_items, folderLabel(item), item.children.size))
                 }
                 is WidgetItem -> Unit
             }
         }
+        // Phase 10: badge, suspended, install progress.
+        views?.let { v -> view.setBadge(badgeFor(v, item), v.settings.badges == "counts") }
+        val app = item as? AppItem
+        view.suspended = app != null && app.key in suspendedKeys
+        view.progress = app?.takeIf { it.restore != 0 }?.let { installProgress[it.key.packageName to it.key.user] } ?: -1f
         return view
     }
 
@@ -982,6 +1173,13 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     private fun startWidgetDrag(v: Views, view: View, item: WidgetItem) {
         if (v.drag.isDragging) return
         v.popup.dismiss(animate = false)
+        if (v.settings.lockLayout) {
+            dev.oneform.launcher.ui.Haptics.longPress(view)
+            dragLayer.streamClaimed = true
+            dragLayer.moveWatcher = { showLocked(v) }
+            showLocked(v)
+            return
+        }
         val bounds = RectF(0f, 0f, view.width.toFloat(), view.height.toFloat())
         v.drag.startDrag(view, bounds, { c, dst ->
             val save = c.save()
@@ -1163,7 +1361,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 }
             }
         }
-        if (item != null) actions += PopupMenu.Action(GlyphDrawable.Glyph.CLOSE, getString(R.string.drop_remove)) {
+        if (item != null && !v.settings.lockLayout) actions += PopupMenu.Action(GlyphDrawable.Glyph.CLOSE, getString(R.string.drop_remove)) {
             v.popup.dismiss()
             DragHost(v).removeItem(item)
         }
@@ -1186,6 +1384,19 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         v.popup.applyPalette(v.palette, dragLayer.insets)
         v.popup.show(bounds, actions)
         updateOverlayBack()
+        // The newest notification as the first row (PLAN 10 T1).
+        val badgeKey = when {
+            key != null -> dev.oneform.launcher.core.badges.BadgeTable.App(key.packageName, key.user)
+            item is ShortcutItem -> dev.oneform.launcher.core.badges.BadgeTable.App(item.packageName, item.user)
+            else -> null
+        }
+        val badge = badgeKey?.takeIf { v.settings.badges != "off" }?.let { graph.badges.badges[it] }
+        if (badge != null && (badge.title != null || badge.text != null)) {
+            v.popup.setNotification(badge.title ?: badge.text ?: "", if (badge.title != null) badge.text else null, badge.notifications) {
+                v.popup.dismiss()
+                openNotification(badge)
+            }
+        }
         if (key != null) graph.model.loadMenuShortcuts(key) { list ->
             if (!v.popup.isShowing) return@loadMenuShortcuts
             v.popup.setShortcuts(list, object : PopupMenu.ShortcutHandler {
@@ -1200,6 +1411,15 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 }
             })
         }
+    }
+
+    /** Opens a notification from the menu as the shade would: its content intent, then cancelled if it auto-cancels. */
+    private fun openNotification(b: dev.oneform.launcher.notify.BadgeRepository.Badge) {
+        val pi = b.contentIntent ?: return
+        val opts = if (Build.VERSION.SDK_INT >= 34) ActivityOptions.makeBasic()
+            .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle() else null
+        runCatching { pi.send(this, 0, null, null, null, null, opts) }.onFailure { Log.w(TAG, "notification intent", it) }
+        if (b.autoCancel) dev.oneform.launcher.notify.BadgeListenerService.cancel(b.key)
     }
 
     private fun editLabel(item: ItemInfo) {
@@ -1406,7 +1626,14 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 v.folder.close(animate = alreadyOnHome)
                 return
             }
-            if (v.edit.active) v.edit.exit() else v.state.onHomeIntent(alreadyOnHome)
+            // Home on home (DESIGN 5): with nothing open on the default page, the configured action.
+            val atRest = alreadyOnHome && v.state.state == StateController.State.HOME && v.state.progress == 0f &&
+                !v.state.isSettling() && v.workspace.currentPage == v.settings.defaultPage
+            when {
+                v.edit.active -> v.edit.exit()
+                atRest && v.settings.gestureHome != dev.oneform.launcher.gestures.GestureAction.None.value -> perform(v, v.settings.gestureHome)
+                else -> v.state.onHomeIntent(alreadyOnHome)
+            }
         }
     }
 
@@ -1431,8 +1658,18 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         views?.flow?.onActivityResult(requestCode, resultCode)
     }
 
+    override fun onPause() {
+        super.onPause()
+        resumed = false
+    }
+
     override fun onResume() {
         super.onResume()
+        resumed = true
+        pendingAdded?.let { (title, id) ->
+            pendingAdded = null
+            dragLayer.postDelayed({ showAutoAdded(title, id) }, 300)
+        }
         // PLAN M2: remember that OneForm is home (device-protected prefs; also fine before the unlock).
         graph.modelHandler.post { dev.oneform.launcher.boot.DefaultHomeMonitor.check(this, "resume") }
         if (firstResume) {
@@ -1505,6 +1742,17 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         out.put("hiddenMode", v.drawer.hiddenMode)
         out.put("drawerBinds", v.drawer.adapter.binds)
         out.put("drawerBindsWithIcon", v.drawer.adapter.bindsWithIcon)
+        // Phase 10: badges by package (count), the listener, profiles, the blur.
+        out.put("badgeListener", dev.oneform.launcher.notify.BadgeListenerService.isConnected)
+        out.put("badgeAccess", dev.oneform.launcher.notify.BadgeListenerService.hasAccess(this))
+        out.put("badges", JSONObject().apply {
+            for ((app, b) in graph.badges.badges) put("${app.packageName}@${graph.userSerials.serial(app.user)}", b.count)
+        })
+        out.put("homeBadges", JSONObject().apply {
+            forEachIcon(v) { icon -> if (icon.badge > 0) put((icon.item as? FolderItem)?.title?.let { "folder:$it" } ?: icon.key?.packageName ?: "?", icon.badge) }
+        })
+        out.put("suspended", JSONArray(suspendedKeys.map { it.packageName }))
+        out.put("profiles", JSONArray(v.drawer.profileSummary()))
         v.home.metrics?.let { m ->
             out.put("geom", JSONObject().apply {
                 put("wsLeft", m.workspaceLeft.toDouble()); put("wsTop", m.workspaceTop.toDouble())
@@ -1521,7 +1769,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                     put("x", item.x); put("y", item.y); put("w", item.w); put("h", item.h)
                     put("k", when (item) { is AppItem -> "AppItem"; is ShortcutItem -> "ShortcutItem"; is FolderItem -> "FolderItem"; is WidgetItem -> "WidgetItem"; else -> "Other" })
                     when (item) {
-                        is AppItem -> put("t", item.title)
+                        is AppItem -> { put("t", item.title); put("pkg", item.key.packageName) }
                         is ShortcutItem -> put("t", item.title)
                         is FolderItem -> put("t", item.title)
                         else -> Unit
@@ -1593,7 +1841,10 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 intent.getIntExtra("x", 0), intent.getIntExtra("y", 0),
             )
             "clear_layout" -> graph.model.debugClearLayout()
-            "make_folder" -> graph.model.debugFolder(intent.getIntExtra("n", 20))
+            "make_folder" -> graph.model.debugFolder(
+                intent.getIntExtra("n", 20), intent.getStringExtra("pkgs")?.split(',')?.map { it.trim() }.orEmpty(),
+                intent.getIntExtra("page", 0), intent.getStringExtra("title") ?: "Many",
+            )
             "search" -> {
                 v.state.openDrawer(animate = false)
                 v.drawer.focusSearch(showKeyboard = false, text = intent.getStringExtra("q") ?: "")
@@ -1619,6 +1870,31 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 v.access.start(item, v.layout?.items ?: emptyList(), v.settings.dockCount)
             }
             "edit" -> if (v.edit.active) v.edit.exit() else v.edit.enter()
+            "tab" -> v.drawer.showTab(intent.getStringExtra("tab") == "work")
+            // Badge tests (PLAN 10 acceptance 1): notifications from OneForm itself, whose launcher entry can be on home.
+            "notify" -> {
+                val nm = getSystemService(android.app.NotificationManager::class.java)
+                nm.createNotificationChannel(android.app.NotificationChannel("debug_test", "Badge tests", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+                val id = intent.getIntExtra("id", 1)
+                if (intent.getBooleanExtra("cancel", false)) nm.cancel(id)
+                else nm.notify(id, android.app.Notification.Builder(this, "debug_test")
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle(intent.getStringExtra("title") ?: "Test $id")
+                    .setContentText(intent.getStringExtra("text") ?: "Badge test")
+                    .setNumber(intent.getIntExtra("count", 0))
+                    .setOngoing(intent.getBooleanExtra("ongoing", false))
+                    .setAutoCancel(true)
+                    .setContentIntent(android.app.PendingIntent.getActivity(this, id,
+                        Intent(this, dev.oneform.launcher.settings.SettingsActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE))
+                    .build())
+            }
+            "fail_statusbar" -> dev.oneform.launcher.gestures.SystemActions.debugFail = intent.getBooleanExtra("on", true)
+            "perform" -> perform(v, intent.getStringExtra("action") ?: return false)
+            "popup" -> {
+                val pkg = intent.getStringExtra("pkg") ?: return false
+                val id = v.layout?.items?.firstOrNull { (it as? AppItem)?.key?.packageName == pkg }?.id ?: return false
+                (findViewForItem(v, id))?.let { showPopup(v, it, it.item, null) }
+            }
             else -> return false
         }
         return true

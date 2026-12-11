@@ -51,7 +51,7 @@ class UpdaterTest {
     private var now = 1_000_000L
     private val dir: File = Files.createTempDirectory("updates").toFile()
     private fun updater(build: Int, http: UpdateHttp, verify: (File) -> String? = { null }) =
-        Updater(build, Updater.REPO, dir, http, verify, { now }, CoroutineScope(Dispatchers.Unconfined))
+        Updater(build, Updater.REPO, { dir }, http, verify, { now }, CoroutineScope(Dispatchers.Unconfined))
 
     @Test
     fun parsing() {
