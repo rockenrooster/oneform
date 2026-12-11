@@ -38,6 +38,17 @@
     <string name="a11y_dock_slot">Dock, position %1$d</string>
     <string name="a11y_moved_to">%1$s moved to %2$s</string>
     <string name="a11y_choose_place">Choose where to move %1$s: %2$d places</string>
+    <string name="a11y_add_to_folder">Add to folder %1$s</string>
+    <string name="a11y_menu">Shortcuts and options</string>
+    <string name="a11y_widget">Widget</string>
+    <string name="a11y_wider">Wider</string>
+    <string name="a11y_narrower">Narrower</string>
+    <string name="a11y_taller">Taller</string>
+    <string name="a11y_shorter">Shorter</string>
+    <string name="a11y_resized">Widget is now %1$d by %2$d</string>
+    <string name="a11y_cant_resize">The widget can\'t change size that way</string>
+    <string name="a11y_no_room">No room there</string>
+    <string name="a11y_cant_uninstall">This app can\'t be uninstalled</string>
     <string name="folder_hint">Folder</string>
     <string name="folder_games">Games</string>
     <string name="folder_audio">Music</string>

@@ -80,7 +80,7 @@ class OnboardingActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val graph = (application as OneFormApp).graph
-        setContent { OfTheme { Onboarding(graph) { removeTask -> if (removeTask) finishAndRemoveTask() else finish() } } }
+        setContent { OfTheme { ReadableWidth { Onboarding(graph) { removeTask -> if (removeTask) finishAndRemoveTask() else finish() } } } }
     }
 
     /** The system went home after the role grant; a stopped activity gets its result only on resume, so close here. */
@@ -216,23 +216,31 @@ private fun StartWith(graph: AppGraph, onContinue: (importSummary: String?) -> U
     val scope = rememberCoroutineScope()
     var choice by rememberSaveable { mutableIntStateOf(0) }
     var backup by remember { mutableStateOf<dev.oneform.launcher.core.backup.Backup?>(null) }
-    var note by remember { mutableStateOf("Choose a .oneform file") }
+    var note by remember { mutableStateOf("A OneForm, Nova Launcher, Lawnchair or Smart Launcher backup file") }
     var busy by remember { mutableStateOf(false) }
+    fun chosen(b: dev.oneform.launcher.core.backup.Backup, which: Int) {
+        backup = b
+        choice = which
+        val device = (b.manifest.device.fields["model"] as? dev.oneform.launcher.core.backup.Json.Str)?.value
+        note = listOfNotNull(device?.let { d -> "From $d" }, b.manifest.created.take(10).takeIf { c -> c.isNotEmpty() }, "${b.items.size} items")
+            .joinToString(", ")
+    }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            readBackup(context, graph, uri).fold({
-                backup = it
-                choice = 1
-                val device = (it.manifest.device.fields["model"] as? dev.oneform.launcher.core.backup.Json.Str)?.value
-                note = listOfNotNull(device?.let { d -> "From $d" }, it.manifest.created.take(10).takeIf { c -> c.isNotEmpty() }, "${it.items.size} items")
-                    .joinToString(", ")
-            }, { e -> note = dev.oneform.launcher.backup.BackupStore.message(e) })
+            readBackup(context, graph, uri).fold({ chosen(it, 1) }, { e -> note = dev.oneform.launcher.backup.BackupStore.message(e) })
         }
     }
+    // The previous launcher's home screen, where it shares it (most keep it private: then only its backup file works).
+    val launchers by androidx.compose.runtime.produceState(emptyList<dev.oneform.launcher.backup.ForeignBackup.Installed>()) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { dev.oneform.launcher.backup.ForeignBackup.installedLaunchers(context).filter { it.authority != null } }.getOrDefault(emptyList())
+        }
+    }
+    var copyNote by remember { mutableStateOf<String?>(null) }
     StepPage("Start with", "You can change everything later.", 1, if (busy) "Importing" else "Continue", {
         val b = backup
-        if (choice == 1 && b != null && !busy) {
+        if (choice >= 1 && b != null && !busy) {
             busy = true
             scope.launch {
                 val summary = runCatching { graph.importBackup(b).first.summary() }.getOrElse { "Import failed. Started fresh." }
@@ -242,8 +250,17 @@ private fun StartWith(graph: AppGraph, onContinue: (importSummary: String?) -> U
         } else if (!busy) onContinue(null)
     }) {
         Option("A fresh layout", "Phone, messages, browser and camera in the dock; every app in the drawer.", choice == 0, true) { choice = 0 }
-        Option("A OneForm backup", note, choice == 1, true) {
-            if (backup == null) pick.launch(arrayOf("*/*")) else choice = 1
+        Option("A backup", if (choice == 1 || backup == null) note else "A OneForm, Nova Launcher, Lawnchair or Smart Launcher backup file", choice == 1, !busy) { pick.launch(arrayOf("*/*")) }
+        launchers.forEachIndexed { n, l ->
+            Option("${l.label}'s home screen", if (choice == 2 + n) note else copyNote ?: "Copy it as it is now", choice == 2 + n, !busy) {
+                scope.launch {
+                    val layout = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching { dev.oneform.launcher.backup.ForeignBackup.readInstalled(context, l) }.getOrNull()
+                    }
+                    if (layout == null) copyNote = "${l.label} didn't share it. Use its backup file instead."
+                    else foreignBackup(context, graph, layout).fold({ chosen(it, 2 + n) }, { e -> copyNote = dev.oneform.launcher.backup.BackupStore.message(e) })
+                }
+            }
         }
     }
 }
@@ -274,16 +291,33 @@ private fun Optional(graph: AppGraph, button: String, importSummary: String?, on
     }
     var watchdog by remember { mutableStateOf<Boolean?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    // Notification dots (phase 10): on needs Android's notification access, granted on its own page; the switch shows
+    // the real state when the owner comes back.
+    var resumed by remember { mutableIntStateOf(0) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumed++ }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+    val access = remember(resumed) { BadgeAccess.granted(context) }
+    val restricted = remember(resumed) { BadgeAccess.restricted(context) }
+    var wantDots by remember { mutableStateOf<Boolean?>(null) }
     StepPage("Optional", listOfNotNull(importSummary, "You can change these later in Settings.").joinToString(" "), 2, button, onDone) {
-        Card(Modifier.alpha(0.38f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Notification dots", style = MaterialTheme.typography.titleMedium, color = Colors.onSurface, modifier = Modifier.weight(1f))
-                Switch(checked = false, onCheckedChange = null, enabled = false)
+        Card {
+            SwitchRowBare(
+                "Notification dots",
+                when {
+                    access -> "A dot on apps with unread notifications"
+                    wantDots == true && restricted -> "Android blocks this for apps installed from a file: in App info, open the menu and allow restricted settings, then come back"
+                    else -> "A dot on apps with unread notifications. Asks for notification access"
+                },
+                access && (wantDots ?: (graph.model.currentSettings.badges != "off")),
+            ) { on ->
+                wantDots = on
+                graph.model.setValue("badges", if (on) "dots" else "off")
+                if (on && !access) { if (restricted) BadgeAccess.openAppInfo(context) else BadgeAccess.open(context) }
             }
-            Text(
-                "Show a dot on apps with unread notifications. Available in a later version.",
-                style = MaterialTheme.typography.bodyMedium, color = Colors.onSurfaceVariant,
-            )
         }
         if (state?.first == true) {
             Card(outlined = true) {

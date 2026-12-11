@@ -2,7 +2,7 @@
 
 A fast, quiet Android home screen. Open source (Apache-2.0), no account, no ads, no tracking.
 
-**Status: release candidate (0.12).** Everything below works and has been measured on the emulator; 1.0 follows the
+**Status: release candidate (1.0.0-rc1).** Everything below works and has been measured on the emulator; 1.0 follows the
 first weeks of daily use on a real phone (see `docs/PROGRESS.md`). Every build is published as a GitHub release and installed copies update
 themselves.
 
@@ -18,20 +18,26 @@ Android 10 or later.
 
 ## What it does
 
-- Home screen grids from 3 x 3 to 12 x 12, icon size and label options, optional half-cell (subgrid) positioning.
-- Drag and drop with live reordering, edit mode, pages, a dock with an optional search pill.
-- Folders, app shortcuts from the long-press menu (and pinned shortcuts), widgets with resizing and repositioning.
-- App drawer with instant fuzzy search (apps and shortcuts), a frequent-apps row, sorting, hidden apps (optionally
-  behind your screen lock).
+- Home screen grids from 3 x 3 to 12 x 12, icon size and label options (one or two lines), side and top/bottom
+  margins, optional half-cell (subgrid) positioning. Tablets and unfolded foldables start at 6 x 5 and rotate.
+- Drag and drop with live reordering, edit mode, pages, a dock with an optional background and search pill.
+- Folders (grid or stack preview, 3 to 5 columns, with or without a plate), app shortcuts from the long-press menu
+  (and pinned shortcuts), widgets with resizing and repositioning.
+- App drawer with instant fuzzy search (apps, shortcuts, Android's settings pages, a calculator, and contacts if you
+  allow it), a frequent-apps row, sorting, adjustable background, hidden apps (optionally behind your screen lock).
 - Icon packs (ADW, Nova and other formats, including calendar icons), icon shapes, themed icons, per-app labels and
   icons.
 - Notification dots or counts (on icons, folders and in the drawer; the newest notification in the long-press menu).
 - Gestures: swipe up, swipe down, double-tap, pinch and Home on home, each set to the drawer, search, notifications,
-  quick settings, edit mode, an app or a shortcut.
+  quick settings, lock the screen, recent apps, edit mode, an app or a shortcut (locking and recents through an
+  optional accessibility service that reads nothing).
 - Work profile tabs with pause and resume; Android 15 private space with lock and unlock; optional icons on home for
   newly installed apps; a layout lock.
-- Backup and restore: export and import the whole setup as one readable `.oneform` file, automatic backups, undo for
-  imports and resets, Android's own backup.
+- Backup and restore: export and import the whole setup as one readable `.oneform` file, automatic backups (also
+  copied daily to a folder you choose), undo for imports and resets, Android's own backup.
+- Bring your home screen along: import a Nova Launcher, Lawnchair or Smart Launcher backup, during setup or later,
+  or copy it straight from an installed launcher that shares its layout (most keep it private).
+- Drag-free editing with TalkBack, switches and keyboards: move, add to folder, resize, remove, app info, uninstall.
 - A home-app watchdog for phones that hand the home screen back to their own launcher after a restart, with notes for
   OnePlus, OPPO and realme (OxygenOS and ColorOS). OneForm starts before you unlock, so it stays your home app.
 
@@ -46,6 +52,8 @@ Android 10 or later.
 | Notification access (you grant it in Android's settings) | Notification dots; OneForm reads which apps have notifications. Installed from a file, Android first asks you to "Allow restricted settings" in OneForm's App info |
 | Access hidden profiles | Showing your private space (Android 15) while OneForm is the home app |
 | Biometric | Only for "Lock hidden apps" |
+| Contacts (asked only if you switch it on) | Contacts in search |
+| Accessibility service (you switch it on in Android's settings) | Only the lock-screen and recent-apps gestures; it receives no events and cannot read the screen |
 | Expand status bar | The swipe-down gesture that opens notifications |
 | Request delete packages | Uninstall from the long-press menu |
 | Receive boot completed | Records boot milestones for the diagnostics page (home-app problems after a restart) |

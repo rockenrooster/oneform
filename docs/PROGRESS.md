@@ -141,11 +141,30 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 - [x] T5 Release (R8, key, README, licences)
 - [ ] Acceptance 1 to 7 (3 not met on the emulator with the reason recorded; 7 pending the owner's 12R check)
 
+## Release candidate (1.0.0-rc1, owner request)
+
+- [x] Instant press feedback in Settings (and the drawer list, widget picker, steppers and chips)
+- [x] The "later" settings: spacing, label lines, dock background, drawer opacity, folder preview, columns, background
+- [x] Search: calculator, Android settings pages, contacts (opt-in)
+- [x] Optional accessibility service: lock screen and recent apps gestures; shade and quick-settings fallback
+- [x] Daily backup copied to a folder the owner picks
+- [x] Import from Nova Launcher, Lawnchair, Smart Launcher and installed launchers (R: launcher-import.md)
+- [x] DESIGN 10 drag-free editing complete (add to folder, menu, app info, uninstall, widget resize)
+- [x] Large screens: 6 x 5 first run, rotation follows the screen size, drawer columns by width, readable settings
+- [x] Phase 12 leftovers: process death during an import and a widget add
+- [x] Self-review against PLAN, DESIGN and the original brief; staging A/B against phase 12; boot test; lint
+
 ## Owner steps
 
 - [ ] Answer PLAN section 11. Settled 2026-12-11: repo and licence (public `rockenrooster/oneform`, Apache-2.0, by the
-      owner's "open-source" and "push and release"), distribution (GitHub releases with the in-app updater). Defaults
-      in use for the rest: no API 36 image, no Nova import, auto-placement off, no double-tap lock.
+      owner's "open-source" and "push and release"), distribution (GitHub releases with the in-app updater), Nova and
+      Smart Launcher import (built in the RC), double-tap lock (built as an optional service). Defaults in use for the
+      rest: no API 36 image, auto-placement off.
+- [ ] Import a real Nova Launcher or Smart Launcher backup (Settings > Backup and restore > Import from another
+      launcher) and say what didn't come over as expected: the readers were checked against files that imitate the
+      formats, not against real ones
+- [ ] For the lock-screen gesture: Settings > Gestures shows the steps (on a browser-downloaded install Android first
+      asks to "Allow restricted settings" in OneForm's App info, as for notification access)
 - [ ] Phone: on Android 13+ a browser-downloaded install needs "Allow restricted settings" in App info before
       notification access (the Badges page explains the steps)
 - [ ] Run PLAN section 5.5 on the OnePlus 12R with a control launcher
@@ -735,3 +754,81 @@ Measured (emulator, staging unless noted):
 
 Not done: the `:benchmark` module and its comparison table (perf.ps1 is the tool, see R16); a heap-dump analysis;
 process death during a widget add and during an import.
+
+## 2026-12-11: Release candidate 1.0.0-rc1 (owner request)
+
+Asked: restore from a Nova or Smart Launcher backup, or copy the home screen from the previous launcher; instant
+visual feedback on Settings buttons; implement all the missing features; release once a self-review (no helper
+agents) finds nothing left in the plan or the original brief.
+
+Emulator: a power cut during the session corrupted the AVD (system_server crash-looped on damaged
+`runtime-permissions.xml`, then `access.abx`, then the lock-settings store). Targeted repairs did not converge; the
+AVD was wiped (`scripts\emulator.ps1 -Start -Wipe`) and set up again (debug build as home, seeded layout).
+
+Built and changed:
+- Press feedback: Compose's `clickable` inside a scrolling column reports the press only after the tap timeout, so
+  Settings rows lit late. `immediatePress` (SettingsUi) puts a press into the row's interaction source on touch-down
+  (initial pass, not consumed; cancelled past the touch slop) and is part of `ofState`, so every row, chip, stepper,
+  button and onboarding card has it; steppers and chips watch their whole 48 dp target. The drawer list and the
+  widget picker no longer delay their children's pressed state (`shouldDelayChildPressedState`); home's containers
+  already did not.
+- Settings that were "later" rows: side margins and top/bottom margins (the brief's "spacing"), label lines (a label
+  that doesn't fit wraps to two lines on home, with the same shadow or pill backing), dock background (pill), drawer
+  background opacity, folder preview (grid or stack), folder columns (3 to 5; the panel and its pages follow),
+  folder icon background. `Prefs.load/save` now walk `Settings.entries()` and parse through `applyValue`, so a new
+  setting needs one line.
+- Search: calculator (`core/search/Calculator`, a small recursive-descent parser, no script engine; only text that is
+  clearly a sum), Android settings pages (`drawer/SearchExtras`, 32 pages, only those that resolve), contacts (opt-in,
+  asks for READ_CONTACTS). Only substring-or-better matches show for those two (loose letter matches were noise), and
+  a page the Settings app already offers as a shortcut is not repeated. Contacts are read again on the next search
+  after the drawer closes.
+- `gestures/ActionService`: an accessibility service with no events and no window content; gestures "Lock the
+  screen" and "Recent apps"; fallback for notifications and quick settings. Gestures page card and a snackbar when
+  it is off.
+- Backup: the daily automatic backup is also copied to a folder chosen with the system folder picker (persisted
+  grant; newest 5 `OneForm-auto-*.oneform` kept there; "Copy now", "Change", "Stop"; a failed write shows on the row).
+- Import from other launchers (docs/research/launcher-import.md): `core/importer/ForeignImport` (pure, tested) and
+  `backup/ForeignBackup`; Settings > Backup and restore > From another launcher, onboarding "Start with", and the
+  normal Import layout row all take Nova, Lawnchair and Smart Launcher files. Installed launchers are listed; one that
+  shares its layout can be copied directly, the others are listed as keeping it private. The owner's OneForm settings
+  stay; Undo and the automatic backup work as for `.oneform` files.
+- Accessibility (DESIGN 10): per-item TalkBack actions replaced on rebind (apps: Move, Remove, Shortcuts and options,
+  App info, Uninstall; folders: Move, Remove; widgets: Move, Remove, Wider, Narrower, Taller, Shorter within the
+  widget's limits); folders are Move targets ("Add to folder Work"); a locked layout refuses.
+- Onboarding: the optional step's "Notification dots" card still said "Available in a later version" (a phase 10
+  leftover); it is now a working switch (notification access, or App info for restricted settings).
+- Large screens: the orientation lock is decided on every configuration change (it was decided once in `onCreate`,
+  so a foldable opened to tablet size, or a resized display, kept the phone's portrait lock); first run at 600 dp and
+  wider is 6 x 5 with six dock slots; automatic drawer columns follow the width (6 to 10); Settings and onboarding are
+  at most 720 dp wide.
+- Robustness: an import or grid change writes the grid synchronously after the database commit, and loading moves
+  any home item outside the grid back in (`repairBounds`, using `GridMigration`).
+- Debug hooks: `a11y_action` (list and perform an item's actions), `a11y_targets`, `backup_due`; `import` takes other
+  launchers' files. Version 1.0.0-rc1.
+
+Measured and checked (emulator):
+- JVM tests pass, including `ForeignImportTest` (6), `CalculatorTest` (2), new `HomeMetricsTest` and
+  `SettingsIndexTest` cases.
+- Imports from synthetic Nova, Lawnchair and Smart Launcher backups (real SQLite in real ZIPs, built from the
+  documented schemas): grids, pages, folders, widgets ("Tap to set up"), a missing app greyed, a renamed activity
+  resolved, Smart Launcher's half-cell position, dock slots; through the system file picker in Settings and in
+  onboarding; Undo restores the previous layout.
+- Process death: killed 0 to 50 ms into an import, every restart showed either the whole old layout or the whole new
+  one. Before the fix, kills 75 to 145 ms in (cold process) left the new items with the old grid. A forced mismatch
+  (grid shrunk to 3 x 4 under a 5 x 6 layout) was repaired on load with no layout problems. Killed during widget adds
+  (0 to 300 ms): bound host ids always matched the widget items, no leaks, no problems.
+- Folder copy: first copy on choosing Documents, six "Copy now" runs keep five files, the daily trigger copies after a
+  reinstall (the grant persists).
+- Lock screen through the service: the screen sleeps; with the service off the snackbar shows.
+- Tablet (the same AVD resized to 1600 x 2560 at 320 dpi): home rotates once the screen is tablet-sized, a fresh
+  install starts at 6 x 5, drawer 10 columns in landscape, Settings centred.
+- Staging A/B against phase 12 in one session, alternating installs, 4 runs each: drawer p95 median 20 ms (phase 12)
+  vs 21 ms (RC), slow frames 9.96% both; pages 19 vs 19 ms, 7.2% vs 6.6%. Single runs right after a build read up to
+  34 ms (emulator noise). Cold start median 391.5 ms, hot 87.5 ms, PSS 32.3 MB, Java heap 3.5 MB. APK 2.93 MB
+  (phase 12: 2.84).
+- Boot test (staging): 3 of 3 PASS.
+- Lint: no new errors (the one error is in the debug-only `DebugShortcutActivity`); an allocation per frame of the
+  icon press animation removed.
+
+Not done: real backups from Nova Launcher, Lawnchair and Smart Launcher (owner step); a full TalkBack session; the
+`:benchmark` module and a heap-dump analysis (as phase 12); the API 36 image (PLAN 11, question 2).

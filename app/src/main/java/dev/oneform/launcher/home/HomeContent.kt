@@ -73,6 +73,9 @@ class HomeContent(
         invalidate()   // the dock background
     }
 
+    /** Settings previews (Folders page): [v] styled as a home icon with the current metrics and folder style. */
+    fun styleForPreview(v: IconView) { metrics?.let { styleIcon(v, it, inDock = false) } }
+
     private fun styleIcon(v: View, m: HomeMetrics, inDock: Boolean) {
         if (v !is IconView) return
         v.applyStyle(

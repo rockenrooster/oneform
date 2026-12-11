@@ -55,13 +55,19 @@ cards), `r-lg` 20 (popup, widget placeholder, page outline), `r-xl` 28 (folder p
 | Widget | inset 8 inside its unit rectangle on every side (16 gutter between neighbours) |
 | Drawer | search field 48 high, 16 side margin, top = status inset + 8; 5 columns; row height 92; right rail 20 |
 | Popup menu | width 248; shortcut rows 48; action bar 64; 8 from screen edges; 8 from the icon |
-| Folder panel | width min(360, screen - 32); 4 columns, cells 80 x 92; title row 56; up to 4 rows, then pages |
+| Folder panel | width min(360, screen - 32); 4 columns (3 to 5 from Settings), cells 80 x 92; title row 56; up to 4 rows, then pages |
 | Edit tray | 96 + navigation inset; grid panel about 290 + inset (four 48 dp control rows and the action row; 208 cannot hold them at 48 dp targets, changed in phase 03) |
 | Snackbar | 16 side margin, min height 48, bottom = navigation inset + 16 |
 | Touch target | never under 48 x 48, whatever the visual size |
 
 Other screens scale by the same rules: cell = (width - padding) / columns. On widths of 600 and more the default grid is
 6 x 5 and the drawer has 7 columns.
+
+As built for large screens (RC): a first run on a screen whose narrowest side is 600 dp or more (tablets, unfolded
+foldables) starts at 6 x 5 with six dock slots, one grid for both orientations; phones keep 5 x 6. Home rotates there
+and stays in its natural orientation on phones; the lock follows the current screen, so a foldable opened to tablet
+size rotates and folded it locks again. Automatic drawer columns follow the width (section 8). Side and top/bottom
+margins (section 12) change the padding rows above. Folder panel width: min(80 x columns + 40, screen - 32).
 
 ### 2.4 Colour
 
@@ -196,8 +202,12 @@ still tracks but settles instantly; haptics are unchanged.
 | Back | anywhere | closes in order: popup, keyboard, search text, folder, drawer, edit mode; at rest nothing | no |
 | Type on a hardware keyboard | home | drawer search with the typed text | no |
 
-Configurable actions: open drawer, open search, notifications, quick settings, open an app or shortcut, edit mode,
-nothing.
+Configurable actions: open drawer, open search, notifications, quick settings, lock the screen, recent apps, open an
+app or shortcut, edit mode, nothing. Lock the screen and recent apps run through OneForm's optional accessibility
+service ("OneForm gesture actions": no events, no window content, only these global actions); it is also the
+fallback for notifications and quick settings where Android refuses the status-bar call. While a chosen action needs
+the service and it is off, the Gestures page shows a card with "Accessibility settings", and the gesture itself shows
+the snackbar "Turn on OneForm gesture actions in Accessibility settings" with "Open" (RC).
 
 Conflicts and rules:
 - The router decides once per touch stream after 8 of movement: horizontal if |dx| > 1.5 |dy|, else vertical.
@@ -300,6 +310,14 @@ Search:
   keyboard, then clears the text, then closes the drawer. Clearing the text returns to the grid and keeps the keyboard.
 - Empty text: the normal grid. No match: one line "No apps match 'xyz'" and the two hand-off rows as the main actions.
   Hidden apps and a locked private space never appear, and nothing hints that they exist.
+- Beyond apps (Settings > Search, RC): a sum ("12*7", "15% * 80", "2^10") puts a **calculator** row first ("= 84",
+  "12*7 · tap to copy"; a tap copies the answer). After Shortcuts: **Contacts** (off by default; switching it on asks
+  for the contacts permission) and **Settings** (Android's own pages: Wi-Fi, Bluetooth, Battery and about thirty
+  more), at most three each, as rows with a glyph, the name and a subtitle. Only whole-word or substring matches show
+  there (loose letter matches are noise), and a settings page the Settings app already offers as a shortcut above is
+  not repeated.
+- Drawer background: the sheet colour at the theme's opacity (92% light, 88% dark), or 50 to 100% from Settings.
+  Columns: automatic is 5 on phones and about one per 110 dp on wide screens (6 to 10).
 
 ## 9. Onboarding (F11, F12)
 
@@ -311,8 +329,11 @@ most, each skippable, progress dots at the bottom.
    the moment the role is granted, so a dialog on the first screen left steps 2 and 3, and the OxygenOS card,
    behind home.)
 2. **Start with**: "A fresh layout" (default; preview of the dock filled with the device's phone, messages, browser
-   and camera apps) or "A OneForm backup" (file picker). Button "Continue".
-3. **Optional**: cards with switches. "Notification dots" (opens notification access; see section 11). Only on
+   and camera apps), "A backup" (file picker; a OneForm, Nova Launcher, Lawnchair or Smart Launcher backup, RC) and,
+   for each installed launcher that shares its layout, "<Launcher>'s home screen" (copies it as it is now). A chosen
+   source shows "From Nova Launcher, 15 items". Button "Continue".
+3. **Optional**: cards with switches. "Notification dots" (opens notification access; on a sideloaded install
+   whose access Android restricts, App info with the one-line path; see section 11). Only on
    OnePlus, OPPO and realme devices (`Build.MANUFACTURER`), the **OxygenOS notes** card:
 
    > **On OxygenOS**
@@ -335,7 +356,13 @@ The wording of the notes is revised after R4 and the owner's 12R check (PLAN sec
 - **Drag-free editing** (TalkBack custom actions on every item): Move (then each valid destination is a focusable
   target announced as "Row 2, column 3" or "Add to folder Work"; double-tap places), Remove, Add to folder, Shortcuts,
   App info, Uninstall; on widgets also Resize with "Wider", "Narrower", "Taller", "Shorter". Results are announced
-  ("Maps moved to row 2, column 3").
+  ("Maps moved to row 2, column 3"). As built (RC): the actions fit the item (apps: Move, Remove, "Shortcuts and
+  options", App info, Uninstall; shortcuts: Move, Remove, "Shortcuts and options"; folders: Move, Remove; widgets:
+  Move, Remove and the four resize steps of one cell within the widget's limits, "Widget is now 4 by 2"). Add to
+  folder is a Move destination: every folder on the page and in the dock is a target. "Shortcuts and options" opens
+  the long-press menu, whose rows (app shortcuts, Edit, Widgets) are reachable in turn. The targets also draw an
+  outline, so switch and keyboard users see them. A locked layout refuses moves, removals and resizes with its
+  usual message.
 - Content descriptions: "Maps, 3 notifications"; "Folder Work, 6 apps"; widgets by provider label; pages "Page 2 of
   3" with scroll actions; the fast scroller behaves as a slider ("Section G").
 - Keyboard and D-pad: arrows move focus across cells, Enter launches, Menu or Shift+F10 opens the popup, Escape acts
@@ -368,7 +395,13 @@ The wording of the notes is revised after R4 and the owner's 12R check (PLAN sec
 | Work profile paused | Work tab: "Work apps are paused" with "Turn on" |
 | Private space locked | One row "Private space" with "Unlock" at the end of the drawer |
 | Search without matches | Section 8 |
-| Import: wrong file | "This file isn't a OneForm backup." |
+| Import: wrong file | "OneForm can't read this file. It reads backups from OneForm, Nova Launcher, Lawnchair and Smart Launcher." (RC; was "This file isn't a OneForm backup.") |
+| Import from another launcher | Confirmation "Use this home screen?": "From Nova Launcher", "15 items on 2 pages, 5 x 6 grid, 5 in the dock.", what can't come over ("1 item can't come over (links and system actions that aren't apps)."), "Your OneForm settings stay as they are. Widgets need setting up again.", the automatic-backup line. The result is the normal import result with Details and Undo |
+| Another launcher's backup with nothing on its home screen | "This backup has nothing on its home screen." |
+| An installed launcher keeps its layout private (most do) | Backup page: its row, disabled, "Keeps its home screen private. Make a backup in its settings, if it has one, and import the file." |
+| Daily copy folder can no longer be written | Backup page row: "Couldn't write to Documents last time. Tap to choose it again." |
+| Lock screen or recent apps gesture without the accessibility service | Snackbar "Turn on OneForm gesture actions in Accessibility settings" with "Open"; Gestures page card (section 5) |
+| Contacts in search without the permission | The switch asks; refused, it stays off ("Needs the contacts permission") |
 | Import: newer format | "This backup was made by a newer OneForm (format 3). Update OneForm to import it." |
 | Import: damaged file (valid manifest, broken content) | "This backup is damaged and can't be imported." (phase 08) |
 | App in an imported or restored layout not installed | Greyed icon (no progress ring until phase 10); tap opens its store entry; normal once installed |
@@ -384,22 +417,28 @@ name and jumps to it.
 
 | Page | Summary example | Contents | Live preview |
 |---|---|---|---|
-| Home screen | "5 x 6, subgrid on" | Columns, rows, subgrid positioning, page indicator, wallpaper scrolling, add new apps to home, lock layout | The real first page, scaled, over the wallpaper |
+| Home screen | "5 x 6, subgrid on" | Columns, rows, subgrid positioning, page indicator, wallpaper scrolling, add new apps to home, lock layout; Spacing: side margins (none 0, small 4, normal 8, large 16 dp) and top and bottom margins (none, small 8, medium 16, large 32 dp) | The real first page, scaled, over the wallpaper |
 | Dock | "5 icons, search pill" | Icon count, labels, background, search pill | Dock strip |
 | App drawer | "5 columns, A to Z" | Columns, sort, frequent row, open keyboard with the drawer, background (opacity), hidden apps, lock hidden apps | none |
 | Icons and labels | "100%, squircle, system icons" | Icon size (home, drawer), shape, icon pack, themed icons, label size, colour, backing, lines | Four real icons over the wallpaper |
-| Folders | "2 x 2 preview" | Preview style, columns, background | A folder icon and panel |
-| Search | "Apps, shortcuts" | What to search, hand-off rows, include hidden apps | none |
-| Gestures | "Swipe up: drawer" | One row per gesture in section 5, each opening an action chooser sheet | none |
+| Folders | "2 x 2 preview, 4 columns" | Preview style (2 x 2 grid; stack: up to three icons fanned, the first in front), panel columns (3 to 5; 4 rows a page), icon background (plate, none) | A folder icon and panel (as built: the row of a folder on the current page or dock, else a sample folder of the first four apps in the current style; the panel's columns show when a folder opens) |
+| Search | "Apps, shortcuts" | App shortcuts, hand-off rows, include hidden apps, Android settings, calculator, contacts (section 8) | none |
+| Gestures | "Swipe up: drawer" | One row per gesture in section 5, each opening an action chooser sheet; the accessibility-service card when needed | none |
 | Notification badges | "Dots" or "Off: needs access" | Off, dots, counts; access state card | Icon with badge |
-| Backup and restore | "Last backup today 14:02" | Export, import, automatic backups (list, keep 5), reset layout | none |
+| Backup and restore | "Last backup today 14:02" | Export, import; From another launcher: import a Nova Launcher, Lawnchair or Smart Launcher backup, and one row per installed launcher (copy, or disabled when it keeps its layout private); automatic backups: daily copy to a folder (Storage Access Framework; "Stop", "Change", "Copy now"; the newest 5 copies kept there), the list (keep 5); reset layout | none |
 | System | "Home app: OneForm" | Home-app status and button, home-app watchdog, diagnostics (boot log, performance), haptics, reduce motion, version, licences | none |
 
 Controls: steppers for counts (minus, value, plus; 48 targets); sliders with a value label for sizes (5% steps);
 switches; segmented chips for up to four choices, a chooser sheet above that. Rows are at least 56 high, title in
 `title`, summary in `body` and `on-surface-variant`, grouped under `label-small` headers. No cards inside cards; the
 preview is the only card on a page and stays pinned at the top while the list scrolls. Changes apply immediately;
-there is no Save button.
+there is no Save button. Pressed states appear on touch-down, also inside the scrolling pages (RC: Compose waits the
+tap timeout there; `immediatePress` in SettingsUi does not). On tablets and unfolded foldables, settings and
+onboarding are at most 720 dp wide, centred.
+
+Other "later" rows that became real in the RC: Dock background (none, pill: the surface colour at 24% behind the
+dock row), drawer background opacity, label lines (one, up to two: a label that doesn't fit wraps instead of ending
+in "…"; dock labels stay one line).
 
 ## 13. Mockup frames
 

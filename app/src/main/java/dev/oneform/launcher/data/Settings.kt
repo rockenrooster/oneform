@@ -126,6 +126,8 @@ data class Settings(
 class Prefs(context: Context) {
     private val sp: SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
+    fun has(key: String): Boolean = sp.contains(key)
+
     var layoutInitialized: Boolean
         get() = sp.getBoolean(KEY_INITIALIZED, false)
         set(value) = sp.edit().putBoolean(KEY_INITIALIZED, value).apply()
@@ -169,7 +171,8 @@ class Prefs(context: Context) {
         return s
     }
 
-    fun save(s: Settings) {
+    /** [now]: written before returning (model thread only), for values that must match a database change just made. */
+    fun save(s: Settings, now: Boolean = false) {
         val e = sp.edit()
         for ((key, value) in s.entries()) when (value) {
             is Int -> e.putInt(key, value)
@@ -177,7 +180,7 @@ class Prefs(context: Context) {
             is Boolean -> e.putBoolean(key, value)
             else -> e.putString(key, value.toString())
         }
-        e.apply()
+        if (now) e.commit() else e.apply()
     }
     /** Applies one key from text (debug `set` command, backup import). Unknown keys return null. */
     fun withValue(s: Settings, key: String, value: String): Settings? = applyValue(s, key, value)

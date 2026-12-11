@@ -16,7 +16,8 @@ import kotlin.math.min
  * hardware canvas.
  */
 class HomePreview(context: Context, private val graph: AppGraph, private val mode: Mode) : View(context) {
-    enum class Mode { PAGE, DOCK, ICONS }
+    /** FOLDER: the row of a folder on the current page or in the dock (Settings > Folders), else the first row. */
+    enum class Mode { PAGE, DOCK, ICONS, FOLDER }
 
     private var picture: Picture? = null
     private val crop = RectF()
@@ -57,6 +58,18 @@ class HomePreview(context: Context, private val graph: AppGraph, private val mod
             src.layout(src.left, src.top, src.right, src.bottom)
         }
         val m2 = home.previewMetrics() ?: return
+        if (mode == Mode.FOLDER && home.previewFolderBounds() == null) {
+            // No folder on screen: a sample folder icon in the current style, at the scale of a row of icons.
+            val sample = home.previewSampleFolder() ?: return
+            val p = Picture()
+            sample.draw(p.beginRecording(sample.width, sample.height))
+            p.endRecording()
+            picture = p
+            val sw = sample.width.toFloat()
+            crop.set(-sw * 2, -dp(4f), sw * 3, sample.height + dp(4f))
+            invalidate()
+            return
+        }
         val p = Picture()
         val c = p.beginRecording(src.width, src.height)
         src.draw(c)
@@ -67,6 +80,8 @@ class HomePreview(context: Context, private val graph: AppGraph, private val mod
             Mode.PAGE -> crop.set(0f, 0f, w, src.height.toFloat())
             Mode.DOCK -> crop.set(0f, m2.dockTop - dp(8f), w, (if (m2.showSearchPill) m2.pillBottom else m2.dockBottom) + dp(8f))
             Mode.ICONS -> crop.set(0f, m2.workspaceTop - dp(4f), w, m2.workspaceTop + m2.cellHeight + dp(4f))
+            Mode.FOLDER -> home.previewFolderBounds()?.let { f -> crop.set(0f, f.top - dp(4f), w, f.bottom + dp(4f)) }
+                ?: crop.set(0f, m2.workspaceTop - dp(4f), w, m2.workspaceTop + m2.cellHeight + dp(4f))
         }
         invalidate()
     }

@@ -10,6 +10,7 @@ import dev.oneform.launcher.R
 import dev.oneform.launcher.core.grid.CellRect
 import dev.oneform.launcher.core.grid.Occupancy
 import dev.oneform.launcher.model.AppItem
+import dev.oneform.launcher.model.FolderItem
 import dev.oneform.launcher.model.ItemInfo
 import dev.oneform.launcher.model.LauncherModel.ItemMove
 import dev.oneform.launcher.ui.Dimens
@@ -27,6 +28,9 @@ class AccessibleMove(
     private val dock: CellLayout,
     private val announce: (String) -> Unit,
     private val commit: (List<ItemMove>) -> Unit,
+    /** Into a folder (DESIGN 10 "Add to folder Work"): the item's id and the folder's. */
+    private val intoFolder: (Long, Long) -> Unit,
+    private val folderName: (FolderItem) -> String,
 ) {
     private val targets = ArrayList<View>()
     var active = false
@@ -36,7 +40,12 @@ class AccessibleMove(
         cancel()
         val pageIndex = workspace.currentPage
         val page = workspace.pages.getOrNull(pageIndex) ?: return
-        val title = (item as? AppItem)?.title ?: ""
+        val title = when (item) {
+            is AppItem -> item.title
+            is dev.oneform.launcher.model.ShortcutItem -> item.title
+            is FolderItem -> folderName(item)
+            else -> context.getString(R.string.a11y_widget)
+        }
         val occ = Occupancy.of(page.cols * 2, page.rows * 2,
             layoutItems.filter { !it.inDock && it.page == pageIndex && it.id != item.id }.map { it.rect })
         var y = 0
@@ -57,6 +66,18 @@ class AccessibleMove(
                 x += 2
             }
             y += 2
+        }
+        // Apps and shortcuts can also go into a folder on this page or in the dock.
+        if (item is AppItem || item is dev.oneform.launcher.model.ShortcutItem) {
+            for (f in layoutItems.filterIsInstance<FolderItem>()) {
+                if (f.id == item.id || (!f.inDock && f.page != pageIndex)) continue
+                val label = context.getString(R.string.a11y_add_to_folder, folderName(f))
+                addTarget(if (f.inDock) dock else page, f.rect, label) {
+                    cancel()
+                    intoFolder(item.id, f.id)
+                    announce(context.getString(R.string.a11y_moved_to, title, label))
+                }
+            }
         }
         if (item.w == 2 && item.h == 2) {
             val taken = layoutItems.filter { it.inDock && it.id != item.id }.map { it.x / 2 }.toSet()

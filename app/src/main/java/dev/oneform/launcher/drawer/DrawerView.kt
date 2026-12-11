@@ -39,6 +39,9 @@ import dev.oneform.launcher.ui.TypeScale
 import dev.oneform.launcher.ui.dp
 import kotlin.math.roundToInt
 
+/** Contacts and settings pages show only substring-or-better matches (Matcher classes; loose letter matches are noise). */
+private const val EXTRA_MIN_SCORE = dev.oneform.launcher.core.search.Matcher.SUBSEQUENCE * 1000
+
 /**
  * The drawer (DESIGN 8, mockup F06, F07): search field with an overflow button; an optional Frequent row (the five most
  * used apps, hairline under it); all apps in a grid; the letter rail. Typing replaces the grid with results in the same
@@ -534,8 +537,10 @@ class DrawerView(
                 rows += DrawerRow.Shortcut(info, app, null)
             }
         }
-        // Contacts, then Android's settings pages: at most three each, each under its label.
-        if (wantContacts) contactRanker?.rank(q, 3)?.takeIf { it.isNotEmpty() }?.let { found ->
+        // Contacts, then Android's settings pages: at most three each, each under its label; a page the Settings app
+        // already offers as a shortcut above is not repeated.
+        val shownShortcuts = rows.filterIsInstance<DrawerRow.Shortcut>().mapNotNull { it.info.shortLabel?.toString()?.lowercase() }.toSet()
+        if (wantContacts) contactRanker?.rank(q, 3)?.filter { it.score > EXTRA_MIN_SCORE }?.takeIf { it.isNotEmpty() }?.let { found ->
             rows += DrawerRow.Label(context.getString(R.string.search_section_contacts))
             for (h in found) {
                 val c = contacts[h.index]
@@ -544,7 +549,7 @@ class DrawerView(
                 }
             }
         }
-        if (settings.searchSettings) settingRanker?.rank(q, 3)?.takeIf { it.isNotEmpty() }?.let { found ->
+        if (settings.searchSettings) settingRanker?.rank(q, 4)?.filter { it.score > EXTRA_MIN_SCORE && systemSettings[it.index].title.lowercase() !in shownShortcuts }?.take(3)?.takeIf { it.isNotEmpty() }?.let { found ->
             rows += DrawerRow.Label(context.getString(R.string.search_section_settings))
             for (h in found) {
                 val st = systemSettings[h.index]
@@ -664,6 +669,8 @@ class DrawerView(
     /** The drawer closed: reset search and focus. */
     fun onClosed() {
         menu?.let { removeView(it); menu = null }
+        // Contacts and settings pages are read again on the next search, so a new contact shows up.
+        extrasRequested = false
         if (hiddenMode) showHidden(false)
         hideKeyboard()
         if (query.isNotEmpty()) field.setText("")

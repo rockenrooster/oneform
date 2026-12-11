@@ -34,9 +34,10 @@ class ActionService : AccessibilityService() {
 
         /** Whether the owner turned the service on in Android's settings (it may still be connecting). */
         fun isEnabled(context: Context): Boolean {
-            val flat = ComponentName(context, ActionService::class.java).flattenToString()
+            val me = ComponentName(context, ActionService::class.java)
             val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
-            return enabled.split(':').any { it.equals(flat, ignoreCase = true) || it.equals(flat.replace("/.", "/${context.packageName}."), ignoreCase = true) }
+            // Entries may be in the short form ("pkg/.Cls"): compare as component names, not text.
+            return enabled.split(':').any { ComponentName.unflattenFromString(it.trim()) == me }
         }
 
         /** Performs [action] (an `AccessibilityService.GLOBAL_ACTION_*`); false when the service is not running. */

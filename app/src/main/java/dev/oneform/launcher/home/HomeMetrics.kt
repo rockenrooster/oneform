@@ -81,7 +81,8 @@ class HomeMetrics(
     /** DESIGN 2.3: 5 columns, 7 on widths of 600 dp and more. */
     val drawerColumns: Int = when {
         drawerColumnsSetting > 0 -> drawerColumnsSetting
-        width / density >= 600f -> 7
+        // Wide screens (tablets, unfolded foldables, landscape): about one column per 110 dp, 6 to 10.
+        width / density >= 600f -> (width / density / 110f).toInt().coerceIn(6, 10)
         else -> Dimens.DRAWER_COLUMNS
     }
 }

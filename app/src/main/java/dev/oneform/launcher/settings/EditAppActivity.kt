@@ -211,7 +211,7 @@ private fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(8.dp)
     Box(
-        Modifier.heightIn(min = 48.dp).clickable(source, null, role = Role.RadioButton, onClick = onClick),
+        Modifier.heightIn(min = 48.dp).immediatePress(source).clickable(source, null, role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(

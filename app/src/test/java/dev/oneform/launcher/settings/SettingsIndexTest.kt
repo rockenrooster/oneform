@@ -11,6 +11,8 @@ class SettingsIndexTest {
         "dockLabels", "drawerSort", "frequentRow", "drawerKeyboard", "labelColor", "labelBacking", "haptics",
         "reduceMotion", "watchdog", "pageIndicator", "wallpaperScroll", "drawerColumns", "drawerIconScale",
         "searchShortcuts", "searchHandoff", "iconShape", "iconPack", "themedIcons", "lockHidden", "includeHidden",
+        "sideMargin", "verticalMargin", "labelLines", "dockBackground", "drawerOpacity", "folderPreview", "folderColumns",
+        "folderBackground", "searchContacts", "searchSettings", "searchCalculator",
     )
 
     @Test fun everyKeyOnExactlyOnePage() {

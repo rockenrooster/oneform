@@ -153,7 +153,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         super.onCreate(savedInstanceState)
         // Phones keep home in their natural orientation, as Launcher3 does by default (phase 12: a 5 x 6 grid squeezed
         // into landscape left tiny unlabelled icons); tablets (600 dp and wider) rotate.
-        if (resources.configuration.smallestScreenWidthDp < 600) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_NOSENSOR
+        applyOrientation(resources.configuration)
         Compat.edgeToEdge(window)
         dragLayer = DragLayer(this)
         setContentView(dragLayer)
@@ -336,9 +336,11 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 true
             } else false
         }
-        v.access = AccessibleMove(this, workspace, dock, { dragLayer.announceForAccessibility(it) }) { moves ->
-            graph.model.moveItems(moves)
-        }
+        v.access = AccessibleMove(this, workspace, dock, { dragLayer.announceForAccessibility(it) },
+            commit = { moves -> graph.model.moveItems(moves) },
+            intoFolder = { id, folder -> graph.model.folderDrop(folder, LauncherModel.Incoming.Existing(id)) },
+            folderName = { folderLabel(it) },
+        )
         views = v
         workspace.onEmptyLongPress = {
             if (v.state.state == StateController.State.HOME && v.state.progress == 0f && !v.edit.active) enterEdit(v)
@@ -590,6 +592,44 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     /** Settings previews draw the real home content (phase 07). */
     fun previewSource(): View? = views?.home
     fun previewMetrics(): HomeMetrics? = views?.home?.metrics
+
+    /**
+     * Settings > Folders preview when no folder is on screen: a folder icon of the first four apps on home, in the
+     * current style, measured to one cell.
+     */
+    fun previewSampleFolder(): View? {
+        val v = views ?: return null
+        val m = v.home.metrics ?: return null
+        val icons = (v.layout?.items ?: emptyList()).filterIsInstance<AppItem>().filter { !it.inFolder && it.restore == 0 }
+            .take(4).map { graph.iconLoader.peek(it.key) }
+        val icon = IconView(this, true)
+        icon.bindFolder(getString(R.string.folder_hint), icons)
+        v.home.styleForPreview(icon)
+        icon.measure(
+            View.MeasureSpec.makeMeasureSpec(m.cellWidth.roundToInt(), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(m.cellHeight.roundToInt(), View.MeasureSpec.EXACTLY),
+        )
+        icon.layout(0, 0, icon.measuredWidth, icon.measuredHeight)
+        return icon
+    }
+
+    /** Settings > Folders preview: the bounds, in [previewSource]'s coordinates, of a folder on the page or in the dock. */
+    fun previewFolderBounds(): RectF? {
+        val v = views ?: return null
+        val items = v.layout?.items ?: return null
+        val folder = items.filterIsInstance<FolderItem>().firstOrNull { !it.inDock && it.page == v.workspace.currentPage }
+            ?: items.filterIsInstance<FolderItem>().firstOrNull { it.inDock } ?: return null
+        val icon = findViewForItem(v, folder.id) ?: return null
+        val r = RectF(0f, 0f, icon.width.toFloat(), icon.height.toFloat())
+        var cur: View = icon
+        while (cur !== v.home) {
+            r.offset(cur.left + cur.translationX, cur.top + cur.translationY)
+            val parent = cur.parent as? View ?: return null
+            r.offset(-parent.scrollX.toFloat(), -parent.scrollY.toFloat())
+            cur = parent
+        }
+        return r
+    }
 
     private fun notifyHomeListeners() {
         if (graph.homeListeners.isEmpty()) return
@@ -1100,18 +1140,6 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         val view = existing ?: IconView(this, onWallpaper).also { icon ->
             icon.setOnClickListener { onItemClick(icon) }
             icon.setOnLongClickListener { startItemDrag(icon); true }
-            // Drag-free editing (DESIGN 10): Move and Remove as accessibility actions.
-            ViewCompat.addAccessibilityAction(icon, getString(R.string.a11y_move)) { _, _ ->
-                val cur = views ?: return@addAccessibilityAction false
-                val it = icon.item?.takeIf { !it.inFolder } ?: return@addAccessibilityAction false
-                cur.access.start(it, cur.layout?.items ?: emptyList(), cur.settings.dockCount)
-                true
-            }
-            ViewCompat.addAccessibilityAction(icon, getString(R.string.a11y_remove)) { _, _ ->
-                val cur = views ?: return@addAccessibilityAction false
-                icon.item?.let { DragHost(cur).removeItem(it) }
-                true
-            }
         }
         if (view.item != item) {
             view.item = item
@@ -1128,6 +1156,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 }
                 is WidgetItem -> Unit
             }
+            setItemActions(view, item)
         }
         // Phase 10: badge, suspended, install progress.
         views?.let { v -> view.setBadge(badgeFor(v, item), v.settings.badges == "counts") }
@@ -1140,6 +1169,90 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     private fun findViewForItem(v: Views, id: Long): IconView? = DragHost(v).findView(id) as? IconView
 
     // ---- widgets (phase 05) -------------------------------------------------------------------------------------
+
+    /**
+     * Drag-free editing (DESIGN 10): the TalkBack actions that fit [item], replaced whenever the view is rebound. Move
+     * (to a free place, the dock or a folder), Remove, the long-press menu (shortcuts, edit, widgets), App info and
+     * Uninstall. A locked layout refuses moves and removals with the usual message.
+     */
+    private fun setItemActions(icon: IconView, item: ItemInfo) {
+        for (id in icon.a11yActions) ViewCompat.removeAccessibilityAction(icon, id)
+        icon.a11yActions.clear()
+        fun add(label: String, run: (Views, ItemInfo) -> Unit) {
+            icon.a11yActions += ViewCompat.addAccessibilityAction(icon, label) { _, _ ->
+                val cur = views ?: return@addAccessibilityAction false
+                val now = icon.item ?: return@addAccessibilityAction false
+                run(cur, now)
+                true
+            }
+        }
+        if (!item.inFolder) add(getString(R.string.a11y_move)) { cur, it ->
+            if (cur.settings.lockLayout) showLocked(cur) else cur.access.start(it, cur.layout?.items ?: emptyList(), cur.settings.dockCount)
+        }
+        add(getString(R.string.a11y_remove)) { cur, it -> if (cur.settings.lockLayout) showLocked(cur) else DragHost(cur).removeItem(it) }
+        if (item is AppItem || item is ShortcutItem) add(getString(R.string.a11y_menu)) { cur, it -> showPopup(cur, icon, it, null) }
+        if (item is AppItem && item.restore == 0) {
+            add(getString(R.string.menu_app_info)) { _, it ->
+                val key = (it as? AppItem)?.key ?: return@add
+                runCatching { getSystemService(LauncherApps::class.java).startAppDetailsActivity(key.component, key.user, null, null) }
+            }
+            add(getString(R.string.drop_uninstall)) { cur, it ->
+                val pkg = (it as? AppItem)?.key?.packageName ?: return@add
+                if (DragHost(cur).canUninstall(pkg)) DragHost(cur).uninstall(pkg)
+                else dragLayer.announceForAccessibility(getString(R.string.a11y_cant_uninstall))
+            }
+        }
+    }
+
+    /** Widgets (DESIGN 10): Move, Remove, and Wider, Narrower, Taller, Shorter by one cell within the widget's limits. */
+    private fun setWidgetActions(v: Views, view: View, current: () -> WidgetItem?) {
+        fun add(label: String, run: (Views, WidgetItem) -> Unit) {
+            ViewCompat.addAccessibilityAction(view, label) { _, _ ->
+                val cur = views ?: return@addAccessibilityAction false
+                val item = current() ?: return@addAccessibilityAction false
+                run(cur, item)
+                true
+            }
+        }
+        add(getString(R.string.a11y_move)) { cur, it ->
+            if (cur.settings.lockLayout) showLocked(cur) else cur.access.start(it, cur.layout?.items ?: emptyList(), cur.settings.dockCount)
+        }
+        add(getString(R.string.a11y_remove)) { cur, it -> if (cur.settings.lockLayout) showLocked(cur) else DragHost(cur).removeItem(it) }
+        add(getString(R.string.a11y_wider)) { cur, it -> resizeWidgetBy(cur, it, 2, 0) }
+        add(getString(R.string.a11y_narrower)) { cur, it -> resizeWidgetBy(cur, it, -2, 0) }
+        add(getString(R.string.a11y_taller)) { cur, it -> resizeWidgetBy(cur, it, 0, 2) }
+        add(getString(R.string.a11y_shorter)) { cur, it -> resizeWidgetBy(cur, it, 0, -2) }
+    }
+
+    private fun resizeWidgetBy(v: Views, item: WidgetItem, dw: Int, dh: Int) {
+        if (v.settings.lockLayout) { showLocked(v); return }
+        val page = v.workspace.pages.getOrNull(item.page) ?: return
+        val cols = page.cols * 2
+        val rows = page.rows * 2
+        val info = runCatching { android.appwidget.AppWidgetManager.getInstance(this).getAppWidgetInfo(item.appWidgetId) }.getOrNull()
+        // The same limits as the resize frame: whole cells unless subgrid positioning is on.
+        val limits = info?.let { i -> v.home.metrics?.let { m -> WidgetSizes.spans(i, m) } }
+            ?.let { if (v.settings.subgrid) it else it.copy(minW = (it.minW + 1) / 2 * 2, minH = (it.minH + 1) / 2 * 2) }
+        val minW = limits?.minW ?: 2
+        val minH = limits?.minH ?: 2
+        val maxW = minOf(limits?.maxW ?: cols, cols)
+        val maxH = minOf(limits?.maxH ?: rows, rows)
+        val w = (item.w + dw).coerceIn(minOf(minW, item.w), maxOf(maxW, item.w))
+        val h = (item.h + dh).coerceIn(minOf(minH, item.h), maxOf(maxH, item.h))
+        if (w == item.w && h == item.h) {
+            dragLayer.announceForAccessibility(getString(R.string.a11y_cant_resize))
+            return
+        }
+        // Grow right and down; at the edge, from the other side.
+        val r = CellRect(item.x.coerceAtMost(cols - w).coerceAtLeast(0), item.y.coerceAtMost(rows - h).coerceAtLeast(0), w, h)
+        val others = (v.layout?.items ?: emptyList()).filter { !it.inDock && it.page == item.page && it.id != item.id }.map { it.rect }
+        if (!dev.oneform.launcher.core.grid.Occupancy.of(cols, rows, others).isFree(r)) {
+            dragLayer.announceForAccessibility(getString(R.string.a11y_no_room))
+            return
+        }
+        graph.model.resizeItem(item.id, r)
+        dragLayer.announceForAccessibility(getString(R.string.a11y_resized, (w + 1) / 2, (h + 1) / 2))
+    }
 
     /** A widget's view: the live widget, or a placeholder (setup needed, app missing, or creation deferred). */
     private fun widgetView(v: Views, existing: View?, item: WidgetItem, defer: Boolean): View {
@@ -1162,6 +1275,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         val holder = (existing as? WidgetPlaceholderView) ?: WidgetPlaceholderView(this).also { ph ->
             ph.setOnClickListener { (ph.item as? WidgetItem)?.let { onPlaceholderClick(v, it) } }
             ph.setOnLongClickListener { (ph.item as? WidgetItem)?.let { startWidgetDrag(v, ph, it) }; true }
+            setWidgetActions(v, ph) { ph.item as? WidgetItem }
         }
         val icon = graph.iconLoader.peek(ComponentKey(item.provider, item.user))
             ?: runCatching { (packageManager.getApplicationIcon(item.provider.packageName) as? android.graphics.drawable.BitmapDrawable)?.bitmap }.getOrNull()
@@ -1178,6 +1292,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         val view = graph.widgetHost.createView(this, item.appWidgetId, info) as WidgetHostView
         view.item = item
         view.setOnLongClickListener { (view.item as? WidgetItem)?.let { startWidgetDrag(v, view, it) }; true }
+        setWidgetActions(v, view) { view.item as? WidgetItem }
         view.interceptTaps = v.edit.active
         view.setOnClickListener { (view.item as? WidgetItem)?.let { if (v.edit.active) openResize(v, it) } }
         v.home.metrics?.let { WidgetSizes.update(view, item.w, item.h, it) }
@@ -1728,10 +1843,18 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         }
     }
 
+    /** Phones (narrowest side under 600 dp) keep the natural orientation; larger screens rotate. */
+    private fun applyOrientation(config: Configuration) {
+        val want = if (config.smallestScreenWidthDp < 600) ActivityInfo.SCREEN_ORIENTATION_NOSENSOR else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (requestedOrientation != want) requestedOrientation = want
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val diff = lastConfig?.diff(newConfig) ?: -1
         lastConfig = Configuration(newConfig)
+        // A foldable opened to tablet size (or a display resized) releases the phone's lock; folded, it comes back.
+        applyOrientation(newConfig)
         val rebuildMask = ActivityInfo.CONFIG_ORIENTATION or ActivityInfo.CONFIG_SCREEN_SIZE or
             ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE or ActivityInfo.CONFIG_DENSITY or ActivityInfo.CONFIG_FONT_SCALE or
             ActivityInfo.CONFIG_UI_MODE or ActivityInfo.CONFIG_LOCALE or ActivityInfo.CONFIG_LAYOUT_DIRECTION or
@@ -1963,6 +2086,26 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 val item = v.layout?.items?.firstOrNull { it.id == id } ?: return false
                 v.access.start(item, v.layout?.items ?: emptyList(), v.settings.dockCount)
             }
+            // DESIGN 10 checks: an item's TalkBack actions, and performing one by its label (as TalkBack does).
+            "a11y_action" -> {
+                val target = DragHost(v).findView(intent.getLongExtra("id", -1)) ?: return false
+                val node = target.createAccessibilityNodeInfo()
+                val actions = node.actionList.filter { it.label != null }
+                Log.i(TAG, "a11yActions " + actions.joinToString("|") { it.label.toString() })
+                intent.getStringExtra("label")?.let { label ->
+                    actions.firstOrNull { it.label.toString() == label }?.let { target.performAccessibilityAction(it.id, null) }
+                }
+            }
+            "a11y_targets" -> Log.i(TAG, "a11yTargets " + buildList {
+                fun walk(g: android.view.ViewGroup) {
+                    for (i in 0 until g.childCount) {
+                        val c = g.getChildAt(i)
+                        if (c.isFocusable && c.contentDescription != null && c !is IconView) add(c.contentDescription.toString())
+                        if (c is android.view.ViewGroup) walk(c)
+                    }
+                }
+                walk(dragLayer)
+            }.joinToString("|"))
             "edit" -> if (v.edit.active) v.edit.exit() else v.edit.enter()
             "tab" -> v.drawer.showTab(intent.getStringExtra("tab") == "work")
             // Badge tests (PLAN 10 acceptance 1): notifications from OneForm itself, whose launcher entry can be on home.

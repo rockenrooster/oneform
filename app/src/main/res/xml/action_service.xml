@@ -5,6 +5,5 @@
     android:accessibilityFlags="flagDefault"
     android:canRetrieveWindowContent="false"
     android:description="@string/action_service_description"
-    android:isAccessibilityTool="false"
     android:notificationTimeout="0"
     android:summary="@string/action_service_summary" />

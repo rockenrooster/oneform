@@ -427,6 +427,16 @@ profile; release signing.
 calculator in search; double-tap-to-lock (needs an accessibility service); backup to a user-chosen folder on a
 schedule; tablet and foldable layouts beyond "does not break"; F-Droid or Play listing.
 
+**Release candidate (owner request 2026-12-11: "implement all the missing features"):** all of the later tier above
+except the store listing, which stays the owner's call. Import covers Nova Launcher, Lawnchair, other Launcher3
+`favorites` databases and Smart Launcher 6, plus a direct copy from an installed launcher that shares its layout
+(docs/research/launcher-import.md); lock screen and recent apps run through an optional accessibility service that
+reads nothing; the daily automatic backup is copied to a folder the owner picks; large screens get a 6 x 5 first-run
+grid, rotation that follows the current screen size, width-based drawer columns and readable-width settings. Also the
+settings rows the design listed as "later" (dock background, drawer opacity, label lines, folder preview, columns and
+background) plus the spacing the original brief asked for (side and top/bottom margins), and the rest of DESIGN 10's
+drag-free editing. Details in docs/PROGRESS.md, "Release candidate".
+
 ## 10. Risks
 
 | Risk | Mitigation |
@@ -443,16 +453,18 @@ schedule; tablet and foldable layouts beyond "does not break"; F-Droid or Play l
 
 ## 11. Open questions for the owner
 
-1. **License and repository**: Apache-2.0 and a public repo under the same account as Trueform? Until answered there
-   is no `LICENSE` file and nothing is pushed.
+1. **License and repository**: answered 2026-12-11: Apache-2.0, public repository `rockenrooster/oneform`.
 2. **API 36 system image**: may the implementer install `system-images;android-36;google_apis;x86_64` (and create
    `OneForm_API36`)? The 12R runs Android 16 and its target-36 behaviours cannot be tested on API 35. Optionally an
    API 30 image for the old-version pass in phase 12.
 3. **12R verification** (section 5.5): when can it be run, and with which control launcher?
-4. **Nova migration**: is there an existing Nova (or other) backup to migrate? If so its import moves into v1.0.
+4. **Nova migration**: answered 2026-12-11: the owner asked for Nova and Smart Launcher import and a copy from the
+   previous launcher; built in the release candidate. Still open: a real `.novabackup` and `.slbk` from the owner, to
+   confirm the readers against files the fixtures only imitate (docs/research/launcher-import.md).
 5. **Distribution**: answered 2026-12-11: GitHub releases with an in-app updater (docs/RELEASE_PIPELINE.md).
 6. **Auto-placement default**: on for user-initiated installs (assumed), or off?
-7. **Double-tap to lock** needs an accessibility service: wanted in v1.0 or left out (assumed left out)?
+7. **Double-tap to lock** needs an accessibility service: answered by "implement all the missing features": built as
+   an optional service, off until the owner switches it on in Android's accessibility settings.
 8. **Release key**: generated once into `keys\` on 2026-12-11 for the first test release (`scripts\release-key.ps1`); covered by the owner's own backup scheme.
 
 ## 12. Research assigned to the implementer

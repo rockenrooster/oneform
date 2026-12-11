@@ -110,7 +110,7 @@ class SettingsActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         graph.model.ensureLoaded()
-        setContent { OfTheme { SettingsScreen(graph, resumeTick.intValue) } }
+        setContent { OfTheme { ReadableWidth { SettingsScreen(graph, resumeTick.intValue) } } }
     }
 
     override fun onResume() {
@@ -351,7 +351,7 @@ private fun PageScaffold(
             val h = when (preview) {
                 HomePreview.Mode.PAGE -> 280.dp
                 HomePreview.Mode.DOCK -> 112.dp
-                HomePreview.Mode.ICONS -> 128.dp
+                HomePreview.Mode.ICONS, HomePreview.Mode.FOLDER -> 128.dp
             }
             // The only card on the page, pinned while the list scrolls (DESIGN 12). Its pixels are cleared so the
             // real wallpaper (the window shows it) is behind the real home content.
@@ -403,6 +403,7 @@ private fun PageContent(
         Page.HOME -> HomePreview.Mode.PAGE
         Page.DOCK -> HomePreview.Mode.DOCK
         Page.ICONS -> HomePreview.Mode.ICONS
+        Page.FOLDERS -> HomePreview.Mode.FOLDER
         else -> null
     }
     PageScaffold(page.title, graph, preview, onBack) {

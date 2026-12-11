@@ -32,6 +32,10 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
     var key: ComponentKey? = null
         private set
     override var item: ItemInfo? = null
+    /** Ids of the TalkBack actions HomeActivity added for the bound item (DESIGN 10); replaced on rebind. */
+    val a11yActions = ArrayList<Int>()
+    private var pressFilter: PorterDuffColorFilter? = null
+    private var pressFilterAlpha = -1
 
     private var icon: Bitmap? = null
     private var label: CharSequence = ""
@@ -207,6 +211,7 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         labelGap = labelGapPx
         maxLabelLines = labelLines.coerceIn(1, 2)
         twoLineLayout = null
+        wrapChecked = false
         this.showLabel = showLabel
         this.darkText = darkText
         labelPaint.textSize = labelTextPx
@@ -249,18 +254,23 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         val avail = (width - dp(Dimens.LABEL_SIDE * 2)).coerceAtLeast(0f)
         shownLabel = if (avail <= 0f) label else TextUtils.ellipsize(label, labelPaint, avail, TextUtils.TruncateAt.END)
         twoLineLayout = null
+        wrapChecked = false
     }
 
     /** Label lines (Settings > Icons and labels): 2 lets a long label wrap instead of ending in "…". */
     private var maxLabelLines = 1
     private var twoLineLayout: android.text.StaticLayout? = null
+    /** Whether [twoLineLayout] is decided for the current label, width and size (not measured on every draw). */
+    private var wrapChecked = false
 
     /** The wrapped label when two lines are allowed and one is not enough; null otherwise. */
     private fun wrappedLabel(): android.text.StaticLayout? {
         if (maxLabelLines < 2 || emphasis != null) return null
+        if (wrapChecked) return twoLineLayout
         val avail = (width - dp(Dimens.LABEL_SIDE * 2)).toInt()
-        if (avail <= 0 || labelPaint.measureText(label, 0, label.length) <= avail) return null
-        twoLineLayout?.let { return it }
+        if (avail <= 0) return null
+        wrapChecked = true
+        if (labelPaint.measureText(label, 0, label.length) <= avail) return null
         labelPaint.textAlign = Paint.Align.LEFT
         val l = android.text.StaticLayout.Builder.obtain(label, 0, label.length, labelPaint, avail)
             .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER).setMaxLines(2)
@@ -310,9 +320,15 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
             canvas.scale(s, s, iconRect.centerX(), iconRect.centerY())
             iconPaint.colorFilter = when {
                 pending || suspended -> greyFilter
-                pressProgress > 0f -> PorterDuffColorFilter(
-                    Color.argb((Motion.PRESS_DARKEN * 255 * pressProgress).toInt(), 0, 0, 0), PorterDuff.Mode.SRC_ATOP,
-                )
+                pressProgress > 0f -> {
+                    // One filter per darkness level, not one per frame of the press animation.
+                    val a = (Motion.PRESS_DARKEN * 255 * pressProgress).toInt()
+                    if (a != pressFilterAlpha) {
+                        pressFilterAlpha = a
+                        pressFilter = PorterDuffColorFilter(Color.argb(a, 0, 0, 0), PorterDuff.Mode.SRC_ATOP)
+                    }
+                    pressFilter
+                }
                 else -> null
             }
             iconPaint.alpha = when {

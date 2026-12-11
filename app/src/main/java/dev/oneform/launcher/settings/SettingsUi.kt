@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -212,6 +214,19 @@ fun Glyph(glyph: GlyphDrawable.Glyph, color: Color = Colors.onSurfaceVariant, si
 
 private val RowShape = RoundedCornerShape(12.dp)
 
+/** Tablets and unfolded foldables: settings and onboarding read at most 720 dp wide, centred on the surface colour. */
+@Composable
+fun ReadableWidth(content: @Composable () -> Unit) {
+    androidx.compose.foundation.layout.Box(
+        Modifier.fillMaxSize().background(Colors.surface),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        androidx.compose.foundation.layout.Box(
+            Modifier.widthIn(max = 720.dp).fillMaxHeight(),
+        ) { content() }
+    }
+}
+
 @Composable
 fun SectionHeader(text: String) {
     Text(
@@ -312,7 +327,7 @@ private fun StepButton(glyph: GlyphDrawable.Glyph, description: String, enabled:
     val source = remember { MutableInteractionSource() }
     Box(
         Modifier.size(48.dp).alpha(if (enabled) 1f else 0.38f)
-            .clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .immediatePress(source).clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
@@ -370,7 +385,7 @@ fun ChoiceRow(
                 val source = remember { MutableInteractionSource() }
                 Box(
                     Modifier.weight(1f).heightIn(min = 48.dp)
-                        .selectable(on, source, null, role = Role.RadioButton) { onSelect(value) },
+                        .immediatePress(source).selectable(on, source, null, role = Role.RadioButton) { onSelect(value) },
                     contentAlignment = Alignment.Center,
                 ) {
                     val shape = RoundedCornerShape(8.dp)

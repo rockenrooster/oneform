@@ -151,7 +151,11 @@ fun ContactsSearchRow(s: Settings, set: (String, Any) -> Unit, highlight: Boolea
     ) { granted -> set("searchContacts", granted) }
     val granted = context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED
     SwitchRow(
-        "Contacts", if (granted || !s.searchContacts) "Names from your contacts; asks for the contacts permission" else "Needs the contacts permission",
+        "Contacts", when {
+            granted -> "Names from your contacts"
+            s.searchContacts -> "Needs the contacts permission"
+            else -> "Names from your contacts; asks for the contacts permission"
+        },
         s.searchContacts && granted, highlight = highlight,
     ) { on ->
         if (on && !granted) permission.launch(android.Manifest.permission.READ_CONTACTS) else set("searchContacts", on)

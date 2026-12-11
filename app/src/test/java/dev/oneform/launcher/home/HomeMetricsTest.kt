@@ -53,6 +53,17 @@ class HomeMetricsTest {
         )
         assertFalse(m.showLabels)
         assertTrue(m.iconPx <= m.cellHeight)
-        assertEquals(7, m.drawerColumns)
+        assertEquals(8, m.drawerColumns)
+    }
+
+    @Test fun drawerColumnsFollowTheWidthOnLargeScreens() {
+        fun cols(wDp: Int, hDp: Int) = HomeMetrics(
+            width = (wDp * density).toInt(), height = (hDp * density).toInt(), density = density, fontScale = 1f,
+            insets = SystemInsets(0, dp(24f).toInt(), 0, dp(24f).toInt(), 0, 0, 0, 0, 0),
+            cols = 6, rows = 5, dockCount = 6,
+        ).drawerColumns
+        assertEquals(6, cols(600, 960))   // small tablet, unfolded foldable
+        assertEquals(7, cols(800, 1280))  // tablet, portrait
+        assertEquals(10, cols(1280, 800)) // tablet, landscape: capped
     }
 }

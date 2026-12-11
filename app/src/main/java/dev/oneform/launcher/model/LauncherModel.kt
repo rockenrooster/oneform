@@ -128,6 +128,12 @@ class LauncherModel(
         Trace.beginSection("of.loadPrefs")
         prefs = Prefs(context)
         settings = prefs.load()
+        // First run on a tablet or an unfolded foldable: 6 x 5 with six in the dock, which suits both orientations
+        // (phones keep 5 x 6). Never once a grid was chosen or restored.
+        if (!prefs.layoutInitialized && !prefs.has("cols") && context.resources.configuration.smallestScreenWidthDp >= 600) {
+            settings = settings.copy(cols = 6, rows = 5, dockCount = 6)
+            prefs.save(settings)
+        }
         currentSettings = settings
         settingsLoaded = true
         Trace.endSection()
@@ -153,6 +159,7 @@ class LauncherModel(
         restoreThisLoad = prefs.restorePending
         Trace.beginSection("of.loadItems")
         loadItems()
+        repairBounds()
         Trace.endSection()
 
         Trace.beginSection("of.bindFirst")
@@ -640,7 +647,8 @@ class LauncherModel(
         }
         settings = next
         currentSettings = next
-        prefs.save(next)
+        // A grid change is written at once: the items above were already moved for it.
+        prefs.save(next, now = next.cols != prev.cols || next.rows != prev.rows)
         post { it.bindSettings(next) }
         main.post { settingsListeners.forEach { it(next) } }
         post { it.bindLayout(visibleLayout(), complete = true) }
@@ -656,6 +664,18 @@ class LauncherModel(
             reconcile()
             post { it.iconsUpdated() }
         }
+    }
+
+    /**
+     * After a process death between a layout write and its grid (an import, a grid change): home items outside the
+     * grid are moved in, onto new pages when needed, as a grid change would. Nothing to do on a normal start.
+     */
+    private fun repairBounds() {
+        val cu = settings.cols * 2
+        val ru = settings.rows * 2
+        if (items.none { it.container == ItemInfo.CONTAINER_WORKSPACE && !it.rect.fitsIn(cu, ru) }) return
+        Log.w(TAG, "items outside the ${settings.cols}x${settings.rows} grid: moving them in")
+        migrateGrid(settings)
     }
 
     private fun migrateGrid(next: Settings) {
@@ -1337,7 +1357,7 @@ class LauncherModel(
         val prevSize = iconSizePx(settings)
         settings = s
         currentSettings = s
-        prefs.save(s)
+        prefs.save(s, now = true)   // the items are committed: their grid with them, not later
         post { it.bindSettings(s) }
         main.post { settingsListeners.forEach { l -> l(s) } }
         loadOverrides()
