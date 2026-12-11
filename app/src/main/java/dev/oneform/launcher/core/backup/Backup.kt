@@ -7,7 +7,8 @@ package dev.oneform.launcher.core.backup
 const val BACKUP_FORMAT = 1
 
 class BackupException(val kind: Kind, val format: Int = 0, detail: String = "") : Exception(detail) {
-    enum class Kind { NOT_ONEFORM, NEWER, INVALID }
+    /** EMPTY: another launcher's backup with nothing on its home screen. */
+    enum class Kind { NOT_ONEFORM, NEWER, INVALID, EMPTY }
 }
 
 data class BackupManifest(

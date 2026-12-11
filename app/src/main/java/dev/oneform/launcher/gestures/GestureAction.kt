@@ -11,6 +11,9 @@ sealed class GestureAction(val value: String) {
     object Notifications : GestureAction("notifications")
     object QuickSettings : GestureAction("quick_settings")
     object Edit : GestureAction("edit")
+    /** Lock the screen and open recent apps: through the optional accessibility service ([ActionService]). */
+    object LockScreen : GestureAction("lock_screen")
+    object Recents : GestureAction("recents")
     object None : GestureAction("none")
     /** An app's main activity: its flattened component and user serial. */
     class App(val component: String, val serial: Long) : GestureAction("app:$serial:$component")
@@ -37,7 +40,10 @@ sealed class GestureAction(val value: String) {
          * stored list: the companion is initialised while the first object (say [Drawer]) is still being initialised,
          * and a stored list would hold null for it.
          */
-        val FIXED: List<GestureAction> get() = listOf(Drawer, Search, Notifications, QuickSettings, Edit, None)
+        val FIXED: List<GestureAction> get() = listOf(Drawer, Search, Notifications, QuickSettings, LockScreen, Recents, Edit, None)
+
+        /** Actions that need the optional accessibility service. */
+        fun needsService(a: GestureAction?) = a == LockScreen || a == Recents
 
         fun parse(v: String): GestureAction? {
             FIXED.firstOrNull { it.value == v }?.let { return it }
@@ -65,6 +71,8 @@ sealed class GestureAction(val value: String) {
             Notifications -> "Open notifications"
             QuickSettings -> "Open quick settings"
             Edit -> "Edit the home screen"
+            LockScreen -> "Lock the screen"
+            Recents -> "Recent apps"
             None -> "Nothing"
             is App -> "Open an app"
             is Shortcut -> "Open a shortcut"

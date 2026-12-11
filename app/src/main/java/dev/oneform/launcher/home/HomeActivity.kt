@@ -205,6 +205,25 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             override fun loadShortcuts() { graph.model.loadSearchShortcuts { list -> views?.drawer?.setShortcuts(list) } }
             override fun openHiddenApps() { views?.let { openHiddenApps(it) } }
             override fun setQuiet(user: android.os.UserHandle, quiet: Boolean) { graph.model.setQuietMode(user, quiet) }
+            override fun loadExtras(contacts: Boolean) {
+                val app = applicationContext
+                graph.backupExecutor.execute {
+                    val pages = dev.oneform.launcher.drawer.SearchExtras.systemSettings(app)
+                    val people = if (contacts) dev.oneform.launcher.drawer.SearchExtras.contacts(app) else emptyList()
+                    runOnUiThread { views?.drawer?.setExtras(pages, people) }
+                }
+            }
+            override fun openIntent(intent: Intent, view: View) {
+                val opts = ActivityOptions.makeScaleUpAnimation(view, 0, 0, view.width, view.height)
+                runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), opts.toBundle()) }
+                    .onFailure { views?.snackbar?.show(getString(R.string.app_not_available)) }
+            }
+            override fun copyText(text: String) {
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("OneForm", text))
+                // Android 13+ shows its own confirmation for clipboard writes; below that, one line here.
+                if (Build.VERSION.SDK_INT < 33) views?.snackbar?.show(getString(R.string.copied))
+            }
             override fun privateSettings(): (() -> Unit)? {
                 // R7: the intent exists from API 36 (and may still be null): otherwise no button at all.
                 if (privateSettingsAvailable == null) {
@@ -419,6 +438,9 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         v.state.swipeDownEnabled = settings.gestureDown != dev.oneform.launcher.gestures.GestureAction.None.value
         v.drawer.adapter.badgeCounts = settings.badges == "counts"
         applyBadges(v)
+        // Drawer background opacity (DESIGN 2.5 default 92% light, 88% dark) and the folder panel's columns.
+        v.scrim.setBackgroundColor(if (settings.drawerOpacity < 0f) v.palette.drawerSheet else Palette.withAlpha(v.palette.surface, settings.drawerOpacity))
+        v.folder.columns = settings.folderColumns
         updateSystemBars(v, v.state.progress)
         if (fullyDrawnReported) {
             wallpaperPages = -1
@@ -806,6 +828,8 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             GestureAction.Notifications -> if (!dev.oneform.launcher.gestures.SystemActions.expandNotifications(this)) notAvailable(v)
             GestureAction.QuickSettings -> if (!dev.oneform.launcher.gestures.SystemActions.expandQuickSettings(this)) notAvailable(v)
             GestureAction.Edit -> enterEdit(v)
+            GestureAction.LockScreen -> if (!dev.oneform.launcher.gestures.SystemActions.lockScreen()) needsActionService(v)
+            GestureAction.Recents -> if (!dev.oneform.launcher.gestures.SystemActions.recents()) needsActionService(v)
             GestureAction.None -> Unit
             is dev.oneform.launcher.gestures.GestureAction.App -> {
                 val user = graph.userSerials.user(a.serial)
@@ -822,6 +846,11 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     }
 
     private fun notAvailable(v: Views) = v.snackbar.show(getString(R.string.not_available_device))
+
+    /** Lock screen and recent apps need the optional accessibility service: say so, with a way there. */
+    private fun needsActionService(v: Views) = v.snackbar.show(getString(R.string.needs_action_service), getString(R.string.open)) {
+        runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
 
     /** A tap on empty space; a second one within the double-tap timeout and slop is the double-tap gesture. */
     private fun onEmptyTap(v: Views) {
@@ -1864,6 +1893,23 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 val t0 = android.os.SystemClock.elapsedRealtime()
                 graph.backupExecutor.execute {
                     val file = java.io.File(path ?: java.io.File(cacheDir, "export.oneform").path)
+                    // Another launcher's backup goes through the same reader as Settings (ForeignBackup).
+                    val files = runCatching { file.inputStream().use { dev.oneform.launcher.backup.BackupStore(this).unzip(it) } }.getOrNull()
+                    if (files != null && files.isNotEmpty() && dev.oneform.launcher.core.backup.BackupSchema.MANIFEST !in files) {
+                        val layout = dev.oneform.launcher.backup.ForeignBackup.read(this, files)
+                        if (layout == null) { Log.i(TAG, "import ${file.path}: not a known launcher backup"); return@execute }
+                        graph.model.exportBackup { current ->
+                            graph.backupExecutor.execute {
+                                val b = dev.oneform.launcher.backup.ForeignBackup.toBackup(this, layout, current)
+                                Log.i(TAG, "import ${file.path}: ${layout.source}, ${b.items.size} items, ${b.manifest.cols}x${b.manifest.rows}, dock ${b.manifest.dock}, pages ${b.pages}, device ${b.manifest.device.print().trim().replace("\n", " ")}")
+                                graph.model.importBackup(b) { plan, token, err ->
+                                    lastImportToken = token
+                                    Log.i(TAG, "import ${file.path}: ${err ?: plan?.summary()} | ${plan?.details()?.replace('\n', ' ')} token=$token total=${android.os.SystemClock.elapsedRealtime() - t0} ms")
+                                }
+                            }
+                        }
+                        return@execute
+                    }
                     val b = runCatching { dev.oneform.launcher.backup.BackupStore(this).read(file) }
                     b.exceptionOrNull()?.let { Log.i(TAG, "import ${file.path}: ${dev.oneform.launcher.backup.BackupStore.message(it)} (${it.message})"); return@execute }
                     graph.model.importBackup(b.getOrThrow()) { plan, token, err ->
@@ -1888,6 +1934,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 intent.getIntExtra("x", 0), intent.getIntExtra("y", 0),
             )
             "clear_layout" -> graph.model.debugClearLayout()
+            "backup_due" -> graph.model.debugBackupDue()
             "make_folder" -> graph.model.debugFolder(
                 intent.getIntExtra("n", 20), intent.getStringExtra("pkgs")?.split(',')?.map { it.trim() }.orEmpty(),
                 intent.getIntExtra("page", 0), intent.getStringExtra("title") ?: "Many",

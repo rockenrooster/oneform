@@ -33,6 +33,8 @@ sealed class DrawerRow {
     class Header(val title: String, val action: String?, val onAction: (() -> Unit)?, val onSettings: (() -> Unit)?, val locked: Boolean = false) : DrawerRow()
     /** A small section label over a group of results or the frequent row (mockup F06, F07): `label-small`. */
     data class Label(val text: String) : DrawerRow()
+    /** A search result that is not an app: a contact, a settings page, the calculator's answer (RC). */
+    class Result(val title: CharSequence, val subtitle: CharSequence?, val glyph: GlyphDrawable.Glyph, val onClick: (View) -> Unit) : DrawerRow()
     /** One tonal button across the grid ("Turn on" for paused work apps, "Pause work apps"). */
     class Action(val text: String, val onClick: () -> Unit) : DrawerRow()
 
@@ -86,6 +88,7 @@ class AppsAdapter(
         is DrawerRow.Header -> HEADER
         is DrawerRow.Action -> ACTION
         is DrawerRow.Label -> LABEL
+        is DrawerRow.Result -> HANDOFF   // the same row as the hand-off rows: glyph, title, optional subtitle
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
@@ -196,6 +199,12 @@ class AppsAdapter(
                     .setImageDrawable(GlyphDrawable(GlyphDrawable.Glyph.SEARCH, c.dp(24f).roundToInt(), palette.onSurfaceVariant))
             }
             is DrawerRow.Label -> ((holder as RowHolder).row as TextView).text = r.text
+            is DrawerRow.Result -> {
+                val c = holder.itemView.context
+                bindRow(holder, null, r.title, r.subtitle, r.onClick)
+                ((holder.itemView as LinearLayout).getChildAt(0) as ImageView)
+                    .setImageDrawable(GlyphDrawable(r.glyph, c.dp(24f).roundToInt(), palette.onSurfaceVariant))
+            }
             is DrawerRow.Header -> {
                 val row = (holder as RowHolder).row as LinearLayout
                 (row.getChildAt(0) as TextView).apply {

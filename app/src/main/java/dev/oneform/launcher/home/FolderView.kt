@@ -55,6 +55,14 @@ class FolderView(context: Context, private val dragLayer: DragLayer, private val
     private var anim: ValueAnimator? = null
     private var anchor: View? = null
     private var rows = 1
+    /** Columns of the open panel (Settings > Folders, 3 to 5; DESIGN 2.3: 4); a page holds 4 rows of them. */
+    var columns = 4
+        set(value) {
+            if (field == value) return
+            field = value
+            bound = null   // re-lay out on the next open
+        }
+    private val perPage: Int get() = columns * 4
     /** The folder whose children are in [pager]; an unchanged folder reopens without rebinding (perf, phase 04). */
     private var bound: FolderItem? = null
 
@@ -239,22 +247,22 @@ class FolderView(context: Context, private val dragLayer: DragLayer, private val
     private fun bindChildren(f: FolderItem, keepPage: Boolean) {
         bound = f
         val n = f.children.size
-        rows = ceil(minOf(n, 16) / 4f).toInt().coerceAtLeast(1)
-        val pageCount = ceil(n / 16f).toInt().coerceAtLeast(1)
+        rows = ceil(minOf(n, perPage) / columns.toFloat()).toInt().coerceAtLeast(1)
+        val pageCount = ceil(n / perPage.toFloat()).toInt().coerceAtLeast(1)
         val existing = HashMap<Long, IconView>()
         for (p in pager.pages) for (i in 0 until p.childCount) {
             (p.getChildAt(i) as? IconView)?.item?.let { existing[it.id] = p.getChildAt(i) as IconView }
         }
         val pages = ArrayList(pager.pages)
-        while (pages.size < pageCount) pages += CellLayout(context, 4, rows)
+        while (pages.size < pageCount) pages += CellLayout(context, columns, rows)
         while (pages.size > pageCount) pages.removeAt(pages.size - 1)
-        pages.forEach { it.setGrid(4, rows); it.removeAllViews() }
+        pages.forEach { it.setGrid(columns, rows); it.removeAllViews() }
         f.children.forEachIndexed { i, item ->
-            val page = pages[i / 16]
-            val cell = i % 16
+            val page = pages[i / perPage]
+            val cell = i % perPage
             val v = host.bindChild(existing.remove(item.id), item)
             (v.parent as? ViewGroup)?.removeView(v)
-            page.addView(v, CellLayout.LayoutParams((cell % 4) * 2, (cell / 4) * 2, 2, 2))
+            page.addView(v, CellLayout.LayoutParams((cell % columns) * 2, (cell / columns) * 2, 2, 2))
         }
         if (pages != pager.pages || !keepPage) pager.setPages(pages, if (keepPage) pager.currentPage else 0)
         dots.pageCount = pageCount
@@ -272,7 +280,8 @@ class FolderView(context: Context, private val dragLayer: DragLayer, private val
         val a = anchor ?: return
         val screenW = dragLayer.width
         val screenH = dragLayer.height
-        val w = minOf(dpi(360f), screenW - dpi(32f))
+        // DESIGN 2.3: 80 dp cells and 40 dp of panel sides (360 at 4 columns), never wider than the screen - 32.
+        val w = minOf(dpi(80f) * columns + dpi(40f), screenW - dpi(32f))
         (panel.layoutParams as LayoutParams).width = w
         panel.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
         val h = panel.measuredHeight
@@ -303,9 +312,9 @@ class FolderView(context: Context, private val dragLayer: DragLayer, private val
         val pt = floatArrayOf(x, y)
         dragLayer.mapToDescendant(page, pt)
         if (pt[0] < 0 || pt[1] < 0 || pt[0] > page.width || pt[1] > page.height) return null
-        val col = (pt[0] / (page.width / 4f)).toInt().coerceIn(0, 3)
+        val col = (pt[0] / (page.width / columns.toFloat())).toInt().coerceIn(0, columns - 1)
         val row = (pt[1] / (page.height / rows.toFloat())).toInt().coerceIn(0, rows - 1)
-        return (pager.currentPage * 16 + row * 4 + col).coerceAtMost(f.children.size)
+        return (pager.currentPage * perPage + row * columns + col).coerceAtMost(f.children.size)
     }
 
     // ---- title -------------------------------------------------------------------------------------------------

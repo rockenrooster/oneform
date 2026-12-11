@@ -7,7 +7,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -141,10 +146,38 @@ fun Modifier.ofState(
     }
     val a by animateFloatAsState(target, if (pressed) snap() else tween(dev.oneform.launcher.ui.Motion.STATE_FADE_MS), label = "state")
     return this
+        .immediatePress(source)
         .clip(shape)
         .background(base, shape)
         .background(layer.copy(alpha = a), shape)
         .then(if (focused) Modifier.border(2.dp, ring, shape) else Modifier)
+}
+
+/**
+ * DESIGN 2.7: "Pressed appears with no delay". Compose's clickable inside a scrolling column waits the tap timeout
+ * (about 100 ms) before it reports a press, so rows felt late (owner report, RC). This watches the pointer on the
+ * initial pass without consuming it and puts a press into [source] at once; it is cancelled as soon as the finger
+ * moves past the touch slop (a scroll), released when it lifts. The clickable's own press, when it comes, overlaps.
+ */
+fun Modifier.immediatePress(source: MutableInteractionSource): Modifier = this.pointerInput(source) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val press = PressInteraction.Press(down.position)
+        source.tryEmit(press)
+        var end: PressInteraction = PressInteraction.Cancel(press)
+        try {
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) {
+                    end = PressInteraction.Release(press)
+                    break
+                }
+                if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+            }
+        } finally {
+            source.tryEmit(end)
+        }
+    }
 }
 
 /** Clickable with OneForm's states. */

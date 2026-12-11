@@ -71,10 +71,26 @@ suspend fun AppGraph.importBackup(b: Backup): Pair<ImportPlan, Long> = suspendCa
 
 suspend fun AppGraph.resetLayout(): Long = suspendCancellableCoroutine { c -> model.resetLayout { c.resume(it) } }
 
-suspend fun readBackup(context: Context, graph: AppGraph, uri: Uri): Result<Backup> = withContext(Dispatchers.IO) {
-    runCatching {
-        context.contentResolver.openInputStream(uri)?.use { graph.backupStore.read(it) } ?: error("cannot open")
+/**
+ * A `.oneform` file, or another launcher's backup (Nova Launcher, Lawnchair, Smart Launcher: RC), as a [Backup]. A
+ * foreign layout keeps the owner's current settings and app overrides.
+ */
+suspend fun readBackup(context: Context, graph: AppGraph, uri: Uri): Result<Backup> {
+    val files = withContext(Dispatchers.IO) {
+        runCatching { context.contentResolver.openInputStream(uri)?.use { graph.backupStore.unzip(it) } ?: error("cannot open") }
+    }.getOrElse { return Result.failure(it) }
+    if (dev.oneform.launcher.core.backup.BackupSchema.MANIFEST in files || files.isEmpty()) {
+        return withContext(Dispatchers.IO) { runCatching { dev.oneform.launcher.core.backup.BackupSchema.read(files) } }
     }
+    val layout = withContext(Dispatchers.IO) { runCatching { dev.oneform.launcher.backup.ForeignBackup.read(context, files) }.getOrNull() }
+        ?: return Result.failure(dev.oneform.launcher.core.backup.BackupException(dev.oneform.launcher.core.backup.BackupException.Kind.NOT_ONEFORM))
+    return foreignBackup(context, graph, layout)
+}
+
+suspend fun foreignBackup(context: Context, graph: AppGraph, layout: dev.oneform.launcher.core.importer.ForeignLayout): Result<Backup> {
+    if (layout.items.isEmpty()) return Result.failure(dev.oneform.launcher.core.backup.BackupException(dev.oneform.launcher.core.backup.BackupException.Kind.EMPTY))
+    val current = graph.snapshotBackup()
+    return withContext(Dispatchers.IO) { runCatching { dev.oneform.launcher.backup.ForeignBackup.toBackup(context, layout, current) } }
 }
 
 /** "Last backup today 14:02" (DESIGN 12), from exports and automatic backups. Disk: call off the main thread. */
@@ -166,14 +182,19 @@ private fun TextButtonOn(text: String, color: androidx.compose.ui.graphics.Color
 fun ImportConfirmDialog(b: Backup, onImport: () -> Unit, onCancel: () -> Unit) {
     val device = b.manifest.device.fields["model"]?.let { (it as? dev.oneform.launcher.core.backup.Json.Str)?.value }
     val created = b.manifest.created.take(10)
+    // Another launcher's layout (ForeignBackup): what can't come over, and that OneForm's own settings stay.
+    val skipped = (b.manifest.device.fields["skipped"] as? dev.oneform.launcher.core.backup.Json.Num)?.value?.toInt()
+    val foreign = skipped != null
     AlertDialog(
         onDismissRequest = onCancel,
-        title = { Text("Import this backup?") },
+        title = { Text(if (foreign) "Use this home screen?" else "Import this backup?") },
         text = {
             Text(
                 listOfNotNull(
                     listOfNotNull(device?.let { "From $it" }, created.takeIf { it.isNotEmpty() }).joinToString(", ").takeIf { it.isNotEmpty() },
-                    "${b.items.size} items, ${b.manifest.cols} x ${b.manifest.rows} grid.",
+                    "${b.items.size} items on ${b.pages} ${if (b.pages == 1) "page" else "pages"}, ${b.manifest.cols} x ${b.manifest.rows} grid, ${b.manifest.dock} in the dock.",
+                    skipped?.takeIf { it > 0 }?.let { "$it ${if (it == 1) "item" else "items"} can't come over (links and system actions that aren't apps)." },
+                    if (foreign) "Your OneForm settings stay as they are. Widgets need setting up again." else null,
                     "Your current home screen is saved as an automatic backup first.",
                 ).joinToString("\n"),
                 style = MaterialTheme.typography.bodyMedium,
@@ -235,6 +256,24 @@ fun BackupPage(graph: AppGraph, messages: Messages, tick: Int, hl: String?) {
             refresh++
         }
     }
+    var folderMenu by remember { mutableStateOf(false) }
+    val copyNow: () -> Unit = {
+        scope.launch {
+            busy = true
+            val ok = runCatching { val b = graph.snapshotBackup(); withContext(Dispatchers.IO) { graph.backupStore.copyToFolder(b) } }.getOrDefault(false)
+            busy = false
+            messages.show(if (ok) "Copied to the folder." else "The folder couldn't be written.")
+            refresh++
+        }
+    }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree == null) return@rememberLauncherForActivityResult
+        if (runCatching { graph.backupStore.setFolder(tree) }.isFailure) {
+            messages.show("OneForm can't keep access to that folder. Choose another one.")
+            return@rememberLauncherForActivityResult
+        }
+        copyNow()
+    }
     val openDoc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -249,12 +288,50 @@ fun BackupPage(graph: AppGraph, messages: Messages, tick: Int, hl: String?) {
         openDoc.launch(arrayOf("*/*"))
     }
 
+    // Another launcher's home screen (RC): its backup file, or straight from it where it shares its layout.
+    SectionHeader("From another launcher")
+    ActionRow(
+        "Import from another launcher", "A Nova Launcher, Lawnchair or Smart Launcher backup file. Make one in that launcher's settings.",
+        enabled = !busy, highlight = hl == "Import from another launcher",
+    ) { openDoc.launch(arrayOf("*/*")) }
+    val launchers by produceState(emptyList<dev.oneform.launcher.backup.ForeignBackup.Installed>(), tick) {
+        value = withContext(Dispatchers.IO) { runCatching { dev.oneform.launcher.backup.ForeignBackup.installedLaunchers(context) }.getOrDefault(emptyList()) }
+    }
+    for (l in launchers) {
+        if (l.authority != null) {
+            ActionRow("Copy from ${l.label}", "Its current home screen", enabled = !busy) {
+                scope.launch {
+                    busy = true
+                    val layout = withContext(Dispatchers.IO) { runCatching { dev.oneform.launcher.backup.ForeignBackup.readInstalled(context, l) }.getOrNull() }
+                    if (layout == null) messages.show("${l.label} didn't share its home screen. Use a backup file instead.")
+                    else foreignBackup(context, graph, layout).fold({ pending = it }, { messages.show(BackupStore.message(it)) })
+                    busy = false
+                }
+            }
+        } else {
+            ActionRow(l.label, "Keeps its home screen private. Make a backup in its settings, if it has one, and import the file.", enabled = false)
+        }
+    }
+
     SectionHeader("Automatic backups")
     Text(
         "Made before an import, a reset or a grid change, and daily when something changed. The newest ${BackupStore.KEEP} are kept.",
         style = MaterialTheme.typography.bodyMedium, color = Colors.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
     )
+    // Daily copy to a folder the owner chooses (a cloud-synced folder, a memory card): Storage Access Framework.
+    val folderName by produceState<String?>(null, tick, refresh) { value = withContext(Dispatchers.IO) { graph.backupStore.folderName() } }
+    val store = graph.backupStore
+    ActionRow(
+        "Daily copy to a folder",
+        when {
+            store.folder == null -> "Off. Daily backups stay on this phone."
+            store.folderFailed -> "Couldn't write to ${folderName ?: "the folder"} last time. Tap to choose it again."
+            store.lastFolderCopy > 0 -> "${folderName ?: "Folder"}, last copied ${whenText(context, store.lastFolderCopy)}"
+            else -> folderName ?: "Folder chosen"
+        },
+        highlight = hl == "Daily copy to a folder",
+    ) { if (store.folder == null || store.folderFailed) pickFolder.launch(null) else folderMenu = true }
     if (autos.isEmpty()) {
         ActionRow("No automatic backups yet", highlight = hl == "Automatic backups")
     }
@@ -323,6 +400,29 @@ fun BackupPage(graph: AppGraph, messages: Messages, tick: Int, hl: String?) {
                 }
             },
             dismissButton = { TextButton("Cancel") { confirmReset = false } },
+        )
+    }
+    if (folderMenu) {
+        AlertDialog(
+            onDismissRequest = { folderMenu = false },
+            title = { Text("Daily copy to a folder") },
+            text = {
+                Text(
+                    "Once a day, when the layout changed, a backup is also saved to ${folderName ?: "the folder"}. The newest ${BackupStore.KEEP} copies are kept there.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton("Stop") {
+                        folderMenu = false
+                        graph.backupStore.setFolder(null)
+                        refresh++
+                    }
+                    TextButton("Change") { folderMenu = false; pickFolder.launch(null) }
+                    TextButton("Copy now") { folderMenu = false; copyNow() }
+                }
+            },
         )
     }
     details?.let { InfoDialog("Details", it) { details = null } }

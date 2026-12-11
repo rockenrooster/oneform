@@ -1092,6 +1092,12 @@ class LauncherModel(
         post { it.bindLayout(visibleLayout(), complete = true) }
     }
 
+    /** Debug: the daily automatic backup is due at the next onStop (and counts the layout as changed). */
+    fun debugBackupDue() = handler.post {
+        prefs.lastAutoBackup = 0L
+        prefs.lastAutoHash = 0
+    }
+
     fun debugClearLayout() = handler.post {
         if (!loaded) return@post
         itemDao.deleteAll()

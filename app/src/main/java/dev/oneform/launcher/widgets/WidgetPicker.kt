@@ -85,7 +85,8 @@ class WidgetPicker(
             gravity = Gravity.CENTER
             tag = "title"
         }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dpi(48f)))
-        val scroll = ScrollView(context)
+        // DESIGN 2.7: rows show their pressed state at once, not after the scroll container's tap timeout.
+        val scroll = object : ScrollView(context) { override fun shouldDelayChildPressedState() = false }
         list.orientation = LinearLayout.VERTICAL
         scroll.addView(list)
         sheet.addView(scroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))

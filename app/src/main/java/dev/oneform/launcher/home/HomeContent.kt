@@ -70,6 +70,7 @@ class HomeContent(
         pill.visibility = if (m.showSearchPill) View.VISIBLE else View.GONE
         indicator.visibility = if (config.pageIndicator) View.VISIBLE else View.INVISIBLE
         indicator.setDarkText(darkText)
+        invalidate()   // the dock background
     }
 
     private fun styleIcon(v: View, m: HomeMetrics, inDock: Boolean) {
@@ -82,8 +83,28 @@ class HomeContent(
             showLabel = m.showLabels && if (inDock) config.dockLabels else config.showLabels,
             palette = palette,
             darkText = darkText,
+            labelLines = if (inDock) 1 else m.labelLines,
         )
         v.labelBacking = labelBacking
+        v.folderStyle(config.folderPreview == "stack", config.folderBackground != "none")
+    }
+
+    init {
+        setWillNotDraw(false)
+    }
+
+    private val dockPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val dockRect = android.graphics.RectF()
+
+    /** Dock background (DESIGN 2.3 option): a pill at `surface` 24% behind the dock row. */
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        val m = metrics ?: return
+        if (config.dockBackground != "pill" || m.dockCount == 0) return
+        val inset = 4f * m.density
+        dockRect.set(m.workspaceLeft, m.dockTop + inset, m.workspaceRight, m.dockBottom - inset)
+        dockPaint.color = Palette.withAlpha(palette.surface, 0.24f)
+        val r = dockRect.height() / 2f
+        canvas.drawRoundRect(dockRect, r, r, dockPaint)
     }
 
     /** The label backing in use (DESIGN 2.6): the setting, or the pill when the system's high-contrast text is on. */
@@ -111,6 +132,7 @@ class HomeContent(
                 cols = c.cols, rows = c.rows, dockCount = c.dockCount, iconScale = c.iconScale,
                 labelSizeSp = c.labelSizeSp, showSearchPill = c.showSearchPill,
                 drawerIconScale = c.drawerIconScale, drawerColumnsSetting = c.drawerColumns,
+                sideMarginDp = c.sideMarginDp, verticalMarginDp = c.verticalMarginDp, labelLines = c.labelLines,
             ).also {
                 metrics = it
                 apply(it)

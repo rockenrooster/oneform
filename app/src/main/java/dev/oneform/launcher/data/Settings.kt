@@ -61,6 +61,27 @@ data class Settings(
     val addNewApps: Boolean = false,
     /** Layout lock (DESIGN 11): no drags, no edit mode, no removals until unlocked. */
     val lockLayout: Boolean = false,
+    // RC (owner: "all the missing features"; DESIGN 12 rows that were "later", the prompt's "spacing").
+    /** Space at the sides of the home grid: "none" 0, "small" 4, "normal" 8 (DESIGN 2.3), "large" 16 dp. */
+    val sideMargin: String = "normal",
+    /** Extra space above and below the home grid: "none" 0, "small" 8, "medium" 16, "large" 32 dp. */
+    val verticalMargin: String = "none",
+    /** Icon label lines on home and in folders: 1 or 2. */
+    val labelLines: Int = 1,
+    /** Dock background (DESIGN 2.3): "none" or "pill" (surface at 24%). */
+    val dockBackground: String = "none",
+    /** Drawer background opacity 0.5..1; negative: the theme default (DESIGN 2.5: 92% light, 88% dark). */
+    val drawerOpacity: Float = -1f,
+    /** Folder icon preview: "grid" (2 x 2) or "stack". */
+    val folderPreview: String = "grid",
+    /** Columns in an open folder: 3 to 5 (DESIGN 2.3: 4). */
+    val folderColumns: Int = 4,
+    /** The folder icon's plate (DESIGN 2.3: surface at 72%): "plate" or "none". */
+    val folderBackground: String = "plate",
+    /** Search (DESIGN 8 "What to search"): contacts (needs the contacts permission), Android settings, a calculator. */
+    val searchContacts: Boolean = false,
+    val searchSettings: Boolean = true,
+    val searchCalculator: Boolean = true,
 ) {
     /** Snapping step in units: half cells with subgrid positioning, whole cells without. */
     val step: Int get() = if (subgrid) 1 else 2
@@ -83,7 +104,17 @@ data class Settings(
         "badges" to badges, "gestureUp" to gestureUp, "gestureDown" to gestureDown,
         "gestureDoubleTap" to gestureDoubleTap, "gesturePinch" to gesturePinch, "gestureHome" to gestureHome,
         "addNewApps" to addNewApps, "lockLayout" to lockLayout,
+        "sideMargin" to sideMargin, "verticalMargin" to verticalMargin, "labelLines" to labelLines,
+        "dockBackground" to dockBackground, "drawerOpacity" to drawerOpacity,
+        "folderPreview" to folderPreview, "folderColumns" to folderColumns, "folderBackground" to folderBackground,
+        "searchContacts" to searchContacts, "searchSettings" to searchSettings, "searchCalculator" to searchCalculator,
     )
+
+    /** DESIGN 2.3 side padding by [sideMargin], in dp. */
+    val sideMarginDp: Float get() = when (sideMargin) { "none" -> 0f; "small" -> 4f; "large" -> 16f; else -> 8f }
+
+    /** Extra space above and below the grid by [verticalMargin], in dp. */
+    val verticalMarginDp: Float get() = when (verticalMargin) { "small" -> 8f; "medium" -> 16f; "large" -> 32f; else -> 0f }
 
     companion object {
         const val MIN_GRID = 3
@@ -117,74 +148,37 @@ class Prefs(context: Context) {
         get() = sp.getInt("lastAutoHash", 0)
         set(value) = sp.edit().putInt("lastAutoHash", value).apply()
 
+    /**
+     * Every preference from [Settings.entries]: each stored key is parsed through [applyValue], which validates and
+     * clamps it, so a damaged or out-of-range value falls back to the default. Keys never stored keep their default.
+     */
     fun load(): Settings {
-        val d = Settings()
-        return Settings(
-            cols = sp.getInt("cols", d.cols).coerceIn(Settings.MIN_GRID, Settings.MAX_GRID),
-            rows = sp.getInt("rows", d.rows).coerceIn(Settings.MIN_GRID, Settings.MAX_GRID),
-            dockCount = sp.getInt("dockCount", d.dockCount).coerceIn(0, 10),
-            iconScale = sp.getFloat("iconScale", d.iconScale).coerceIn(0.6f, 1.3f),
-            labelSizeSp = sp.getFloat("labelSizeSp", d.labelSizeSp).coerceIn(10f, 15f),
-            showLabels = sp.getBoolean("showLabels", d.showLabels),
-            subgrid = sp.getBoolean("subgrid", d.subgrid),
-            defaultPage = sp.getInt("defaultPage", d.defaultPage).coerceAtLeast(0),
-            showSearchPill = sp.getBoolean("showSearchPill", d.showSearchPill),
-            dockLabels = sp.getBoolean("dockLabels", d.dockLabels),
-            drawerSort = sp.getString("drawerSort", d.drawerSort)?.takeIf { it in SORTS } ?: d.drawerSort,
-            frequentRow = sp.getBoolean("frequentRow", d.frequentRow),
-            drawerKeyboard = sp.getBoolean("drawerKeyboard", d.drawerKeyboard),
-            pageIndicator = sp.getBoolean("pageIndicator", d.pageIndicator),
-            wallpaperScroll = sp.getBoolean("wallpaperScroll", d.wallpaperScroll),
-            drawerColumns = sp.getInt("drawerColumns", d.drawerColumns).let { if (it == 0) 0 else it.coerceIn(3, 8) },
-            drawerIconScale = sp.getFloat("drawerIconScale", d.drawerIconScale).coerceIn(0.6f, 1.3f),
-            labelColor = sp.getString("labelColor", d.labelColor)?.takeIf { it in LABEL_COLORS } ?: d.labelColor,
-            labelBacking = sp.getString("labelBacking", d.labelBacking)?.takeIf { it in BACKINGS } ?: d.labelBacking,
-            searchShortcuts = sp.getBoolean("searchShortcuts", d.searchShortcuts),
-            searchHandoff = sp.getBoolean("searchHandoff", d.searchHandoff),
-            haptics = sp.getBoolean("haptics", d.haptics),
-            reduceMotion = sp.getBoolean("reduceMotion", d.reduceMotion),
-            iconShape = sp.getString("iconShape", d.iconShape)?.takeIf { it in SHAPES } ?: d.iconShape,
-            iconPack = sp.getString("iconPack", d.iconPack) ?: d.iconPack,
-            themedIcons = sp.getBoolean("themedIcons", d.themedIcons),
-            lockHidden = sp.getBoolean("lockHidden", d.lockHidden),
-            includeHidden = sp.getBoolean("includeHidden", d.includeHidden),
-            checkUpdates = sp.getBoolean("checkUpdates", d.checkUpdates),
-            badges = sp.getString("badges", d.badges)?.takeIf { it in BADGES } ?: d.badges,
-            gestureUp = gesture(sp.getString("gestureUp", null), d.gestureUp),
-            gestureDown = gesture(sp.getString("gestureDown", null), d.gestureDown),
-            gestureDoubleTap = gesture(sp.getString("gestureDoubleTap", null), d.gestureDoubleTap),
-            gesturePinch = gesture(sp.getString("gesturePinch", null), d.gesturePinch),
-            gestureHome = gesture(sp.getString("gestureHome", null), d.gestureHome),
-            addNewApps = sp.getBoolean("addNewApps", d.addNewApps),
-            lockLayout = sp.getBoolean("lockLayout", d.lockLayout),
-        )
+        var s = Settings()
+        for ((key, default) in s.entries()) {
+            if (!sp.contains(key)) continue
+            val text = runCatching {
+                when (default) {
+                    is Int -> sp.getInt(key, default).toString()
+                    is Float -> sp.getFloat(key, default).toString()
+                    is Boolean -> sp.getBoolean(key, default).toString()
+                    else -> sp.getString(key, default.toString())
+                }
+            }.getOrNull() ?: continue
+            applyValue(s, key, text)?.let { s = it }
+        }
+        return s
     }
 
     fun save(s: Settings) {
-        sp.edit()
-            .putInt("cols", s.cols).putInt("rows", s.rows).putInt("dockCount", s.dockCount)
-            .putFloat("iconScale", s.iconScale).putFloat("labelSizeSp", s.labelSizeSp)
-            .putBoolean("showLabels", s.showLabels).putBoolean("subgrid", s.subgrid)
-            .putInt("defaultPage", s.defaultPage).putBoolean("showSearchPill", s.showSearchPill)
-            .putBoolean("dockLabels", s.dockLabels)
-            .putString("drawerSort", s.drawerSort).putBoolean("frequentRow", s.frequentRow)
-            .putBoolean("drawerKeyboard", s.drawerKeyboard)
-            .putBoolean("pageIndicator", s.pageIndicator).putBoolean("wallpaperScroll", s.wallpaperScroll)
-            .putInt("drawerColumns", s.drawerColumns).putFloat("drawerIconScale", s.drawerIconScale)
-            .putString("labelColor", s.labelColor).putString("labelBacking", s.labelBacking)
-            .putBoolean("searchShortcuts", s.searchShortcuts).putBoolean("searchHandoff", s.searchHandoff)
-            .putBoolean("haptics", s.haptics).putBoolean("reduceMotion", s.reduceMotion)
-            .putString("iconShape", s.iconShape).putString("iconPack", s.iconPack).putBoolean("themedIcons", s.themedIcons)
-            .putBoolean("lockHidden", s.lockHidden).putBoolean("includeHidden", s.includeHidden)
-            .putBoolean("checkUpdates", s.checkUpdates)
-            .putString("badges", s.badges)
-            .putString("gestureUp", s.gestureUp).putString("gestureDown", s.gestureDown)
-            .putString("gestureDoubleTap", s.gestureDoubleTap).putString("gesturePinch", s.gesturePinch)
-            .putString("gestureHome", s.gestureHome)
-            .putBoolean("addNewApps", s.addNewApps).putBoolean("lockLayout", s.lockLayout)
-            .apply()
+        val e = sp.edit()
+        for ((key, value) in s.entries()) when (value) {
+            is Int -> e.putInt(key, value)
+            is Float -> e.putFloat(key, value)
+            is Boolean -> e.putBoolean(key, value)
+            else -> e.putString(key, value.toString())
+        }
+        e.apply()
     }
-
     /** Applies one key from text (debug `set` command, backup import). Unknown keys return null. */
     fun withValue(s: Settings, key: String, value: String): Settings? = applyValue(s, key, value)
 
@@ -230,11 +224,26 @@ class Prefs(context: Context) {
             "gestureHome" -> validGesture(value)?.let { s.copy(gestureHome = it) }
             "addNewApps" -> s.copy(addNewApps = value.toBoolean())
             "lockLayout" -> s.copy(lockLayout = value.toBoolean())
+            "sideMargin" -> if (value in SIDE_MARGINS) s.copy(sideMargin = value) else null
+            "verticalMargin" -> if (value in VERTICAL_MARGINS) s.copy(verticalMargin = value) else null
+            "labelLines" -> s.copy(labelLines = value.toInt().coerceIn(1, 2))
+            "dockBackground" -> if (value in DOCK_BACKGROUNDS) s.copy(dockBackground = value) else null
+            "drawerOpacity" -> s.copy(drawerOpacity = value.toFloat().let { if (it < 0f) -1f else it.coerceIn(0.5f, 1f) })
+            "folderPreview" -> if (value in FOLDER_PREVIEWS) s.copy(folderPreview = value) else null
+            "folderColumns" -> s.copy(folderColumns = value.toInt().coerceIn(3, 5))
+            "folderBackground" -> if (value in FOLDER_BACKGROUNDS) s.copy(folderBackground = value) else null
+            "searchContacts" -> s.copy(searchContacts = value.toBoolean())
+            "searchSettings" -> s.copy(searchSettings = value.toBoolean())
+            "searchCalculator" -> s.copy(searchCalculator = value.toBoolean())
             else -> null
         }
 
         private fun validGesture(v: String): String? = v.trim().takeIf { dev.oneform.launcher.gestures.GestureAction.parse(it) != null }
-        private fun gesture(v: String?, default: String): String = v?.let { validGesture(it) } ?: default
+        private val SIDE_MARGINS = setOf("none", "small", "normal", "large")
+        private val VERTICAL_MARGINS = setOf("none", "small", "medium", "large")
+        private val DOCK_BACKGROUNDS = setOf("none", "pill")
+        private val FOLDER_PREVIEWS = setOf("grid", "stack")
+        private val FOLDER_BACKGROUNDS = setOf("plate", "none")
 
         private const val KEY_INITIALIZED = "layoutInitialized"
         const val FILE = "oneform"

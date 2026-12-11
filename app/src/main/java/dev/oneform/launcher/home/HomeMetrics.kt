@@ -26,11 +26,16 @@ class HomeMetrics(
     val dockLabels: Boolean = false,
     drawerIconScale: Float = 1f,
     drawerColumnsSetting: Int = 0,
+    /** Spacing (Settings > Home screen): side padding (DESIGN 2.3: 8) and extra space above and below the grid. */
+    sideMarginDp: Float = Dimens.WORKSPACE_SIDE,
+    verticalMarginDp: Float = 0f,
+    /** Icon label lines on home: 1 or 2 (the second only when a label needs it). */
+    val labelLines: Int = 1,
 ) {
     private fun dp(v: Float) = v * density
 
-    val workspaceLeft = insets.left + dp(Dimens.WORKSPACE_SIDE)
-    val workspaceRight = width - insets.right - dp(Dimens.WORKSPACE_SIDE)
+    val workspaceLeft = insets.left + dp(sideMarginDp)
+    val workspaceRight = width - insets.right - dp(sideMarginDp)
 
     val pillBottom = height - insets.bottom - dp(Dimens.BOTTOM_GAP)
     val pillTop = pillBottom - dp(Dimens.SEARCH_PILL_H)
@@ -40,8 +45,8 @@ class HomeMetrics(
     val dockTop = dockBottom - dp(Dimens.DOCK_H)
     val indicatorBottom = dockTop
     val indicatorTop = indicatorBottom - dp(Dimens.INDICATOR_H)
-    val workspaceTop = insets.top + dp(Dimens.WORKSPACE_TOP_GAP)
-    val workspaceBottom = indicatorTop
+    val workspaceTop = insets.top + dp(Dimens.WORKSPACE_TOP_GAP) + dp(verticalMarginDp)
+    val workspaceBottom = indicatorTop - dp(verticalMarginDp)
 
     val cellWidth = (workspaceRight - workspaceLeft) / cols
     val cellHeight = (workspaceBottom - workspaceTop) / rows
@@ -57,7 +62,7 @@ class HomeMetrics(
 
     init {
         val wanted = dp(Dimens.ICON) * iconScale
-        val labelSpace = labelGapPx + labelLinePx
+        val labelSpace = labelGapPx + labelLinePx * labelLines.coerceIn(1, 2)
         val fitWithLabel = min(cellHeight - labelSpace - dp(4f), cellWidth - dp(8f))
         if (fitWithLabel >= min(wanted, dp(36f))) {
             iconPx = min(wanted, fitWithLabel).roundToInt()

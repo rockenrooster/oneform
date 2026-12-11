@@ -11,9 +11,16 @@ import android.util.Log
  * and the caller shows "Not available on this device".
  */
 object SystemActions {
-    fun expandNotifications(context: Context): Boolean = call(context, "expandNotificationsPanel")
+    /** The reflective call, then the optional accessibility service ([ActionService]) where Android refuses it. */
+    fun expandNotifications(context: Context): Boolean = call(context, "expandNotificationsPanel") ||
+        ActionService.perform(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
 
-    fun expandQuickSettings(context: Context): Boolean = call(context, "expandSettingsPanel")
+    fun expandQuickSettings(context: Context): Boolean = call(context, "expandSettingsPanel") ||
+        ActionService.perform(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
+
+    fun lockScreen(): Boolean = ActionService.perform(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
+
+    fun recents(): Boolean = ActionService.perform(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS)
 
     /** Debug command `fail_statusbar`: the fallback path (acceptance 3) without a device that refuses the call. */
     @Volatile var debugFail = false

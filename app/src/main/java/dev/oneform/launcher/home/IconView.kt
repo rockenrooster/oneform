@@ -200,11 +200,13 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
     /** Sizes from [HomeMetrics]; [labelColor] is used on panels, [darkText] on the wallpaper. */
     fun applyStyle(
         iconPx: Int, labelTextPx: Float, labelLinePx: Int, labelGapPx: Int, showLabel: Boolean,
-        palette: Palette, darkText: Boolean,
+        palette: Palette, darkText: Boolean, labelLines: Int = 1,
     ) {
         iconSize = iconPx
         labelLine = labelLinePx
         labelGap = labelGapPx
+        maxLabelLines = labelLines.coerceIn(1, 2)
+        twoLineLayout = null
         this.showLabel = showLabel
         this.darkText = darkText
         labelPaint.textSize = labelTextPx
@@ -246,9 +248,29 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
     private fun updateShownLabel() {
         val avail = (width - dp(Dimens.LABEL_SIDE * 2)).coerceAtLeast(0f)
         shownLabel = if (avail <= 0f) label else TextUtils.ellipsize(label, labelPaint, avail, TextUtils.TruncateAt.END)
+        twoLineLayout = null
     }
 
-    private fun contentHeight() = iconSize + if (showLabel) labelGap + labelLine else 0
+    /** Label lines (Settings > Icons and labels): 2 lets a long label wrap instead of ending in "…". */
+    private var maxLabelLines = 1
+    private var twoLineLayout: android.text.StaticLayout? = null
+
+    /** The wrapped label when two lines are allowed and one is not enough; null otherwise. */
+    private fun wrappedLabel(): android.text.StaticLayout? {
+        if (maxLabelLines < 2 || emphasis != null) return null
+        val avail = (width - dp(Dimens.LABEL_SIDE * 2)).toInt()
+        if (avail <= 0 || labelPaint.measureText(label, 0, label.length) <= avail) return null
+        twoLineLayout?.let { return it }
+        labelPaint.textAlign = Paint.Align.LEFT
+        val l = android.text.StaticLayout.Builder.obtain(label, 0, label.length, labelPaint, avail)
+            .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER).setMaxLines(2)
+            .setEllipsize(TextUtils.TruncateAt.END).setIncludePad(false).build()
+        labelPaint.textAlign = Paint.Align.CENTER
+        twoLineLayout = l
+        return l
+    }
+
+    private fun contentHeight() = iconSize + if (showLabel) labelGap + labelLine * maxLabelLines else 0
 
     private fun computeIconRect() {
         val top = (height - contentHeight()) / 2f
@@ -339,6 +361,8 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
             layout.draw(canvas)
             labelPaint.textAlign = Paint.Align.CENTER
             canvas.restoreToCount(save)
+        } else if (showLabel && shownLabel.isNotEmpty() && wrappedLabel() != null) {
+            drawWrappedLabel(canvas, wrappedLabel()!!)
         } else if (showLabel && shownLabel.isNotEmpty()) {
             val lineTop = iconRect.bottom + labelGap
             val fm = labelPaint.fontMetrics
@@ -369,6 +393,48 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         }
     }
 
+    /** A two-line label, with the same backings as one line (DESIGN 2.6): shadow, pill (one per line) or none. */
+    private fun drawWrappedLabel(canvas: Canvas, layout: android.text.StaticLayout) {
+        val top = iconRect.bottom + labelGap + (labelLine * 2 - layout.height) / 2f
+        val left = dp(Dimens.LABEL_SIDE)
+        if (onWallpaper && labelBacking == "pill") {
+            fillPaint.color = if (darkText) 0x8CFFFFFF.toInt() else 0x61000000
+            for (i in 0 until layout.lineCount) {
+                cellRect.set(left + layout.getLineLeft(i) - dp(6f), top + layout.getLineTop(i), left + layout.getLineRight(i) + dp(6f), top + layout.getLineBottom(i))
+                canvas.drawRoundRect(cellRect, dp(Dimens.R_SM), dp(Dimens.R_SM), fillPaint)
+            }
+        }
+        val save = canvas.save()
+        canvas.translate(left, top)
+        labelPaint.textAlign = Paint.Align.LEFT
+        if (onWallpaper && labelBacking == "shadow") {
+            if (darkText) {
+                labelPaint.setShadowLayer(dp(4f), 0f, 0f, 0x80FFFFFF.toInt())
+                layout.draw(canvas)
+            } else {
+                labelPaint.setShadowLayer(dp(4f), 0f, 0f, 0x59000000)
+                layout.draw(canvas)
+                labelPaint.setShadowLayer(dp(2f), 0f, dp(1f), 0x73000000)
+                layout.draw(canvas)
+            }
+            labelPaint.clearShadowLayer()
+        } else {
+            layout.draw(canvas)
+        }
+        labelPaint.textAlign = Paint.Align.CENTER
+        canvas.restoreToCount(save)
+    }
+
+    /** Folder icon style (Settings > Folders): previews as a 2 x 2 grid or a stack; the plate behind them or none. */
+    private var folderStack = false
+    private var folderPlate = true
+    fun folderStyle(stack: Boolean, plate: Boolean) {
+        if (stack == folderStack && plate == folderPlate) return
+        folderStack = stack
+        folderPlate = plate
+        if (preview != null) invalidate()
+    }
+
     /** Draws the icon (or the folder plate and previews) into [dst]; also used by the drag view. */
     fun drawIconInto(canvas: Canvas, dst: RectF) {
         val p = preview
@@ -378,8 +444,25 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         }
         val size = dst.width()
         val r = size * Dimens.ICON_CORNER_FRACTION
-        fillPaint.color = plateColor
-        canvas.drawRoundRect(dst, r, r, fillPaint)
+        if (folderPlate) {
+            fillPaint.color = plateColor
+            canvas.drawRoundRect(dst, r, r, fillPaint)
+        }
+        if (folderStack) {
+            // Stack: up to three icons fanned from the left, the first app in front.
+            val mini = size * 0.56f
+            val step = size * 0.13f
+            val shown = p.take(3)
+            val top = dst.top + (size - mini) / 2f
+            val start = dst.left + (size - mini - step * (shown.size - 1)) / 2f
+            for (i in shown.indices.reversed()) {
+                val b = shown[i] ?: continue
+                val left = start + i * step
+                plateRect.set(left, top, left + mini, top + mini)
+                canvas.drawBitmap(b, null, plateRect, iconPaint)
+            }
+            return
+        }
         val mini = size * 20f / 54f
         val gap = size * 4f / 54f
         val start = (size - 2 * mini - gap) / 2f

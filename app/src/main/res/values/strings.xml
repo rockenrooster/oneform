@@ -117,4 +117,15 @@
     <string name="search_section_apps">Apps</string>
     <string name="search_section_shortcuts">Shortcuts</string>
     <string name="search_enter">Enter</string>
+    <!-- RC -->
+    <string name="calc_copy">%1$s · tap to copy</string>
+    <string name="copied">Copied</string>
+    <string name="search_section_contacts">Contacts</string>
+    <string name="search_section_settings">Settings</string>
+    <string name="search_settings_subtitle">Android settings</string>
+    <string name="action_service_label">OneForm gesture actions</string>
+    <string name="action_service_summary">Lets OneForm\'s gestures lock the screen and open recent apps</string>
+    <string name="action_service_description">OneForm uses this only to perform two system actions when you use a gesture you set up: lock the screen and open recent apps (and to open notifications or quick settings where Android refuses the normal way). It does not read the screen, your typing or any app\'s content, and it receives no events.</string>
+    <string name="needs_action_service">Turn on OneForm gesture actions in Accessibility settings</string>
+    <string name="open">Open</string>
 </resources>

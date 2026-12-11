@@ -66,6 +66,26 @@ class DrawerView(
         fun setQuiet(user: android.os.UserHandle, quiet: Boolean)
         /** The private space's settings, or null when Android does not let the launcher open them. */
         fun privateSettings(): (() -> Unit)?
+        /** First search: build the settings-page and contact indexes off the main thread; [setExtras] gets them. */
+        fun loadExtras(contacts: Boolean)
+        fun openIntent(intent: android.content.Intent, view: View)
+        /** The calculator's answer: copied to the clipboard. */
+        fun copyText(text: String)
+    }
+
+    private var systemSettings: List<SearchExtras.SystemSetting> = emptyList()
+    private var settingRanker: Ranker? = null
+    private var contacts: List<SearchExtras.Contact> = emptyList()
+    private var contactRanker: Ranker? = null
+    private var extrasRequested = false
+    private var extrasWithContacts = false
+
+    fun setExtras(settingsPages: List<SearchExtras.SystemSetting>, contactList: List<SearchExtras.Contact>) {
+        systemSettings = settingsPages
+        settingRanker = Ranker(settingsPages.map { Prepared(it.title + " " + it.words) }, IntArray(settingsPages.size))
+        contacts = contactList
+        contactRanker = Ranker(contactList.map { Prepared(it.name) }, IntArray(contactList.size))
+        if (query.isNotEmpty()) render()
     }
 
     /** Work profile tabs and the private-space section (DESIGN 8, 11). */
@@ -88,7 +108,10 @@ class DrawerView(
     private val clear = ImageView(context)
     private val more = ImageView(context)
     val adapter = AppsAdapter(icons, { e, v -> host.launch(e, v) }, { e, v -> host.longPress(e, v) })
-    val list = RecyclerView(context)
+    /** DESIGN 2.7: icons show their pressed state at once, not after the scroll container's tap timeout. */
+    val list = object : RecyclerView(context) {
+        override fun shouldDelayChildPressedState() = false
+    }
     private val rail = FastScroller(context)
     private val layoutManager = GridLayoutManager(context, Dimens.DRAWER_COLUMNS)
     private var menu: View? = null
@@ -483,7 +506,19 @@ class DrawerView(
             shortcutsRequested = true
             host.loadShortcuts()
         }
+        val wantContacts = settings.searchContacts &&
+            context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if ((settings.searchSettings || wantContacts) && (!extrasRequested || (wantContacts && !extrasWithContacts))) {
+            extrasRequested = true
+            extrasWithContacts = wantContacts
+            host.loadExtras(wantContacts)
+        }
         val rows = ArrayList<DrawerRow>()
+        // A sum gets its answer first (Settings > Search > Calculator); a tap copies it.
+        if (settings.searchCalculator) dev.oneform.launcher.core.search.Calculator.evaluate(q)?.let { v ->
+            val answer = dev.oneform.launcher.core.search.Calculator.format(v)
+            rows += DrawerRow.Result("= $answer", context.getString(R.string.calc_copy, q.trim()), GlyphDrawable.Glyph.EQUALS) { host.copyText(answer) }
+        }
         val hits = r.rank(q, columns * 2)
         // Sections as in mockup F07: "Apps", then "Shortcuts", each only when it has results.
         if (hits.isNotEmpty()) rows += DrawerRow.Label(context.getString(R.string.search_section_apps))
@@ -499,7 +534,26 @@ class DrawerView(
                 rows += DrawerRow.Shortcut(info, app, null)
             }
         }
-        if (hits.isEmpty()) rows += DrawerRow.Message(context.getString(R.string.no_match, q))
+        // Contacts, then Android's settings pages: at most three each, each under its label.
+        if (wantContacts) contactRanker?.rank(q, 3)?.takeIf { it.isNotEmpty() }?.let { found ->
+            rows += DrawerRow.Label(context.getString(R.string.search_section_contacts))
+            for (h in found) {
+                val c = contacts[h.index]
+                rows += DrawerRow.Result(c.name, null, GlyphDrawable.Glyph.PERSON) { v ->
+                    host.openIntent(android.content.Intent(android.content.Intent.ACTION_VIEW, c.uri), v)
+                }
+            }
+        }
+        if (settings.searchSettings) settingRanker?.rank(q, 3)?.takeIf { it.isNotEmpty() }?.let { found ->
+            rows += DrawerRow.Label(context.getString(R.string.search_section_settings))
+            for (h in found) {
+                val st = systemSettings[h.index]
+                rows += DrawerRow.Result(st.title, context.getString(R.string.search_settings_subtitle), GlyphDrawable.Glyph.SETTINGS) { v ->
+                    host.openIntent(st.intent, v)
+                }
+            }
+        }
+        if (hits.isEmpty() && rows.none { it is DrawerRow.Result || it is DrawerRow.Shortcut }) rows += DrawerRow.Message(context.getString(R.string.no_match, q))
         if (settings.searchHandoff) {
             if (host.canHandoff(true)) rows += DrawerRow.Handoff(true, q)
             if (host.canHandoff(false)) rows += DrawerRow.Handoff(false, q)

@@ -140,6 +140,24 @@ private fun BadgePreview(mode: String) {
     }
 }
 
+// ---- Search extras (RC) ------------------------------------------------------------------------------------------
+
+/** Contacts in search: asks for the contacts permission when switched on; a refusal leaves it off. */
+@Composable
+fun ContactsSearchRow(s: Settings, set: (String, Any) -> Unit, highlight: Boolean) {
+    val context = LocalContext.current
+    val permission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted -> set("searchContacts", granted) }
+    val granted = context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    SwitchRow(
+        "Contacts", if (granted || !s.searchContacts) "Names from your contacts; asks for the contacts permission" else "Needs the contacts permission",
+        s.searchContacts && granted, highlight = highlight,
+    ) { on ->
+        if (on && !granted) permission.launch(android.Manifest.permission.READ_CONTACTS) else set("searchContacts", on)
+    }
+}
+
 // ---- Gestures (DESIGN 5, 12; PLAN 10 T2) ---------------------------------------------------------------------------
 
 private fun Settings.valueOf(g: Gesture): String = when (g) {
@@ -177,6 +195,8 @@ fun gestureSummary(s: Settings): String {
         GestureAction.Notifications -> "notifications"
         GestureAction.QuickSettings -> "quick settings"
         GestureAction.Edit -> "edit"
+        GestureAction.LockScreen -> "lock screen"
+        GestureAction.Recents -> "recent apps"
         GestureAction.None, null -> "nothing"
         is GestureAction.App -> "an app"
         is GestureAction.Shortcut -> "a shortcut"
@@ -188,6 +208,18 @@ fun gestureSummary(s: Settings): String {
 fun GesturesPage(graph: AppGraph, s: Settings, set: (String, Any) -> Unit, hl: String?) {
     val context = LocalContext.current
     var choosing by remember { mutableStateOf<Gesture?>(null) }
+    // Lock screen and recent apps run through the optional accessibility service: a card while it is off.
+    val wantsService = Gesture.values().any { GestureAction.needsService(GestureAction.parse(s.valueOf(it))) }
+    val serviceOn = remember(s, choosing) { dev.oneform.launcher.gestures.ActionService.isEnabled(context) }
+    if (wantsService && !serviceOn) {
+        StateCard(
+            "Turn on OneForm gesture actions",
+            "Locking the screen and opening recent apps need OneForm's accessibility service. It performs only those " +
+                "actions and reads nothing on screen. Installed from a file? Android first asks you to allow restricted " +
+                "settings in OneForm's App info.",
+            "Accessibility settings",
+        ) { runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
+    }
     for (g in Gesture.values()) {
         val current = s.valueOf(g)
         val label by produceState(GestureAction.parse(current)?.let { if (it is GestureAction.App || it is GestureAction.Shortcut) "" else actionLabel(context, graph, it, g) } ?: "Nothing", current) {
@@ -212,7 +244,7 @@ private fun GestureChooser(graph: AppGraph, g: Gesture, current: String, onPick:
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 when (list) {
                     null -> {
-                        val fixed = if (g == Gesture.HOME) listOf(GestureAction.None, GestureAction.Drawer, GestureAction.Search, GestureAction.Notifications, GestureAction.Edit)
+                        val fixed = if (g == Gesture.HOME) listOf(GestureAction.None, GestureAction.Drawer, GestureAction.Search, GestureAction.Notifications, GestureAction.Recents, GestureAction.Edit)
                         else GestureAction.FIXED
                         for (a in fixed) ChoiceLine(actionLabel(context, graph, a, g), a.value == current) { onPick(a.value) }
                         ChoiceLine("Open an app…", current.startsWith("app:")) { list = "apps" }

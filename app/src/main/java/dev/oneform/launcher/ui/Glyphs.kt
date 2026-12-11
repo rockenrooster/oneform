@@ -15,7 +15,7 @@ import androidx.annotation.ColorInt
  */
 class GlyphDrawable(private val glyph: Glyph, private val sizePx: Int, @ColorInt color: Int) : Drawable() {
     enum class Glyph { WIDGETS, WALLPAPER, GRID, SETTINGS, HOME, TRASH, PLUS, MINUS, CHECK, CLOSE, INFO, EDIT, HANDLE, SEARCH, MORE,
-        DOCK, APPS, SHAPES, FOLDER, GESTURE, BELL, ARCHIVE, BACK, CHEVRON, HIDE, SHOW, LOCK }
+        DOCK, APPS, SHAPES, FOLDER, GESTURE, BELL, ARCHIVE, BACK, CHEVRON, HIDE, SHOW, LOCK, EQUALS, PERSON, IMPORT }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -145,6 +145,20 @@ class GlyphDrawable(private val glyph: Glyph, private val sizePx: Int, @ColorInt
                 if (glyph == Glyph.HIDE) { path.moveTo(x(4f), y(4f)); path.lineTo(x(20f), y(20f)) }
             }
             Glyph.CHEVRON -> { path.moveTo(x(9f), y(6f)); path.lineTo(x(15f), y(12f)); path.lineTo(x(9f), y(18f)) }
+            Glyph.EQUALS -> {
+                r.set(x(4f), y(4f), x(20f), y(20f)); canvas.drawRoundRect(r, 3f * s, 3f * s, paint)
+                path.moveTo(x(8f), y(10f)); path.lineTo(x(16f), y(10f))
+                path.moveTo(x(8f), y(14f)); path.lineTo(x(16f), y(14f))
+            }
+            Glyph.PERSON -> {
+                canvas.drawCircle(x(12f), y(8.5f), 3.5f * s, paint)
+                r.set(x(5f), y(14f), x(19f), y(26f)); path.arcTo(r, 180f, 180f)
+            }
+            Glyph.IMPORT -> {
+                path.moveTo(x(12f), y(4f)); path.lineTo(x(12f), y(15f))
+                path.moveTo(x(7.5f), y(10.5f)); path.lineTo(x(12f), y(15f)); path.lineTo(x(16.5f), y(10.5f))
+                path.moveTo(x(5f), y(16f)); path.lineTo(x(5f), y(20f)); path.lineTo(x(19f), y(20f)); path.lineTo(x(19f), y(16f))
+            }
             Glyph.LOCK -> {
                 r.set(x(5f), y(10.5f), x(19f), y(20f)); canvas.drawRoundRect(r, 2f * s, 2f * s, paint)
                 r.set(x(8f), y(4f), x(16f), y(12f)); path.arcTo(r, 180f, 180f)

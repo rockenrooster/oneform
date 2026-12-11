@@ -24,6 +24,8 @@
     <!-- The in-app updater only (docs/RELEASE_PIPELINE.md): one request to GitHub's releases API, then the APK. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Contacts in search (Settings > Search, off by default): asked for only when the owner switches it on. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- Private space (API 35, R7): the home app may list and lock the private profile. Normal permission. -->
     <uses-permission android:name="android.permission.ACCESS_HIDDEN_PROFILES" />
 
@@ -175,6 +177,22 @@
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+        </service>
+
+        <!-- Optional gesture actions (lock screen, recent apps): an accessibility service with no events and no window
+             content; off until the owner switches it on in Android's accessibility settings. -->
+        <service
+            android:name=".gestures.ActionService"
+            android:directBootAware="false"
+            android:exported="true"
+            android:label="@string/action_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/action_service" />
         </service>
 
         <!-- New installs for "Add new apps to home" (PLAN 10 T3, R7); sent by the system to the default launcher. -->

@@ -238,7 +238,7 @@ fun summary(p: Page, s: Settings, isHome: Boolean, lastBackup: String? = null, b
             s.themedIcons -> "themed icons"
             else -> "system icons"
         }
-    Page.FOLDERS -> "2 x 2 preview"
+    Page.FOLDERS -> (if (s.folderPreview == "stack") "Stack" else "2 x 2 preview") + ", ${s.folderColumns} columns"
     Page.SEARCH -> listOfNotNull("Apps", "shortcuts".takeIf { s.searchShortcuts }, "web".takeIf { s.searchHandoff }).joinToString(", ")
     Page.GESTURES -> gestureSummary(s)
     Page.BADGES -> badgeSummary(s, badgeAccess)
@@ -418,12 +418,22 @@ private fun PageContent(
                 SectionHeader("Layout")
                 SwitchRow("Add new apps to home", "Apps you install from a store get an icon on the home screen", s.addNewApps, highlight = hl == "Add new apps to home") { set("addNewApps", it) }
                 SwitchRow("Lock layout", "Nothing moves, is removed or added until you unlock it", s.lockLayout, highlight = hl == "Lock layout") { set("lockLayout", it) }
+                SectionHeader("Spacing")
+                ChoiceRow(
+                    "Side margins", listOf("none" to "None", "small" to "Small", "normal" to "Normal", "large" to "Large"),
+                    s.sideMargin, hl == "Side margins",
+                ) { set("sideMargin", it) }
+                ChoiceRow(
+                    "Top and bottom margins", listOf("none" to "None", "small" to "Small", "medium" to "Medium", "large" to "Large"),
+                    s.verticalMargin, hl == "Top and bottom margins",
+                ) { set("verticalMargin", it) }
                 LaterRows(page, hl)
             }
             Page.DOCK -> {
                 StepperRow("Dock icons", s.dockCount, 0, 7, hl == "Dock icons") { set("dockCount", it) }
                 SwitchRow("Dock labels", checked = s.dockLabels, highlight = hl == "Dock labels") { set("dockLabels", it) }
                 SwitchRow("Search pill", "Opens search with the keyboard", s.showSearchPill, highlight = hl == "Search pill") { set("showSearchPill", it) }
+                ChoiceRow("Dock background", listOf("none" to "None", "pill" to "Pill"), s.dockBackground, hl == "Dock background") { set("dockBackground", it) }
                 LaterRows(page, hl)
             }
             Page.DRAWER -> {
@@ -435,6 +445,11 @@ private fun PageContent(
                 ) { set("drawerSort", it) }
                 SwitchRow("Frequent apps row", "Your most used apps above the list", s.frequentRow, highlight = hl == "Frequent apps row") { set("frequentRow", it) }
                 SwitchRow("Open keyboard with the drawer", checked = s.drawerKeyboard, highlight = hl == "Open keyboard with the drawer") { set("drawerKeyboard", it) }
+                val themeOpacity = if (LocalPalette.current.dark) 0.88f else 0.92f
+                SliderRow(
+                    "Drawer background", if (s.drawerOpacity < 0f) themeOpacity else s.drawerOpacity, 0.5f..1f, 9,
+                    { "${(it * 100).roundToInt()}%" }, hl == "Drawer background",
+                ) { set("drawerOpacity", (it * 20).roundToInt() / 20f) }
                 SectionHeader("Hidden apps")
                 ActionRow("Hidden apps", "Hide an app from its menu in the drawer; see them under the drawer's menu", highlight = hl == "Hidden apps")
                 SwitchRow("Lock hidden apps", "Ask for your screen lock before showing them", s.lockHidden, highlight = hl == "Lock hidden apps") { set("lockHidden", it) }
@@ -461,6 +476,7 @@ private fun PageContent(
                 SliderRow("Icon size in the drawer", s.drawerIconScale, 0.6f..1.3f, 13, pct, hl == "Icon size in the drawer") { set("drawerIconScale", (it * 20).roundToInt() / 20f) }
                 SwitchRow("Show labels", checked = s.showLabels, highlight = hl == "Show labels") { set("showLabels", it) }
                 SliderRow("Label size", s.labelSizeSp, 10f..15f, 4, { "${it.roundToInt()} sp" }, hl == "Label size") { set("labelSizeSp", it.roundToInt().toFloat()) }
+                ChoiceRow("Label lines", listOf("1" to "One line", "2" to "Up to two"), s.labelLines.toString(), hl == "Label lines") { set("labelLines", it) }
                 ChoiceRow("Label colour", listOf("auto" to "Auto", "light" to "Light", "dark" to "Dark"), s.labelColor, hl == "Label colour") { set("labelColor", it) }
                 ChoiceRow("Label backing", listOf("shadow" to "Shadow", "pill" to "Pill", "none" to "None"), s.labelBacking, hl == "Label backing") { set("labelBacking", it) }
                 LaterRows(page, hl)
@@ -469,6 +485,15 @@ private fun PageContent(
                 SwitchRow("App shortcuts in results", "Up to four, from the apps' own menus", s.searchShortcuts, highlight = hl == "App shortcuts in results") { set("searchShortcuts", it) }
                 SwitchRow("Web and Play Store rows", "Hand the search text to another app", s.searchHandoff, highlight = hl == "Web and Play Store rows") { set("searchHandoff", it) }
                 SwitchRow("Include hidden apps", "Hidden apps still appear in search results", s.includeHidden, highlight = hl == "Include hidden apps") { set("includeHidden", it) }
+                SwitchRow("Android settings", "Pages like Wi-Fi, Bluetooth and Battery", s.searchSettings, highlight = hl == "Android settings") { set("searchSettings", it) }
+                SwitchRow("Calculator", "Type a sum like 12*7 to see the answer", s.searchCalculator, highlight = hl == "Calculator") { set("searchCalculator", it) }
+                ContactsSearchRow(s, set, hl == "Contacts")
+                LaterRows(page, hl)
+            }
+            Page.FOLDERS -> {
+                ChoiceRow("Preview style", listOf("grid" to "2 x 2 grid", "stack" to "Stack"), s.folderPreview, hl == "Preview style") { set("folderPreview", it) }
+                StepperRow("Folder columns", s.folderColumns, 3, 5, hl == "Folder columns") { set("folderColumns", it) }
+                ChoiceRow("Folder background", listOf("plate" to "Plate", "none" to "None"), s.folderBackground, hl == "Folder background") { set("folderBackground", it) }
                 LaterRows(page, hl)
             }
             Page.SYSTEM -> SystemPage(s, set, graph, isHome, tick, hl, onSetHome)
