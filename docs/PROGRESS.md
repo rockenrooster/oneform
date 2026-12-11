@@ -9,12 +9,12 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 - [x] R1 Library and plugin versions (before phase 00; profile parts before phase 12)
 - [x] R2 Emulator facts: GPU mode, FBE, `locksettings`, role commands, image launcher (before phase 00 exit)
 - [x] R3 Direct boot and HOME resolution in AOSP 15/16 (before phase 01 exit; blocks M1 as designed)
-- [ ] R4 OnePlus / OxygenOS evidence (before phase 07)
+- [x] R4 OnePlus / OxygenOS evidence (before phase 07; partial, see docs/research/oneplus.md)
 - [x] R5 AppWidget host details (before phase 05)
 - [x] R6 Shortcuts and pin requests (before phase 04)
 - [ ] R7 LauncherApps callbacks, install sessions, profiles, archiving (before phase 10)
 - [ ] R8 Icon-pack formats (before phase 09)
-- [ ] R9 Notification badges and restricted settings (phase 07 for the settings part, phase 10 for the rest)
+- [ ] R9 Notification badges and restricted settings (phase 07 part done: docs/research/restricted-settings.md; phase 10 for the rest)
 - [ ] R10 Status-bar actions (before phase 10)
 - [ ] R11 Wallpaper colours and blur (before phase 10)
 - [x] R12 Launcher3 reorder and accessibility drag (before phase 03)
@@ -90,12 +90,12 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 
 ## Phase 07: Settings, onboarding, default-home reliability
 
-- [ ] T1 Settings shell, components, filter
-- [ ] T2 Pages with live previews
-- [ ] T3 Onboarding (role request, starting layout, optional cards, OxygenOS card)
-- [ ] T4 `DefaultHomeMonitor` (M2)
-- [ ] T5 System page and diagnostics (M5)
-- [ ] Acceptance 1 to 9
+- [x] T1 Settings shell, components, filter
+- [x] T2 Pages with live previews
+- [x] T3 Onboarding (role request, starting layout, optional cards, OxygenOS card)
+- [x] T4 `DefaultHomeMonitor` (M2)
+- [x] T5 System page and diagnostics (M5)
+- [x] Acceptance 1 to 9 (8: semantics and sizes checked, TalkBack itself not run; see log)
 
 ## Phase 08: Backup (MVP complete)
 
@@ -401,3 +401,68 @@ Acceptance (emulator):
 7. Staging drawer open/close: p95 23 ms, p99 32 ms (earlier phases: p99 23 ms with the simpler drawer). Memory after
    ten open/close cycles: no growth.
 8. Sort modes and the frequent-row switch are wired (`set drawerSort`, `set frequentRow`); not checked on screen.
+
+### 2026-12-11: phase 07, settings, onboarding, default-home reliability
+
+Built:
+- Settings in Compose (`settings/`): `OfTheme` from the same `Palette` as home; one state treatment `ofState` (DESIGN
+  2.7); `SwitchRow`, `StepperRow`, `SliderRow`, `ChoiceRow`, `ActionRow`, `LaterRow`, `StateCard`, buttons.
+- `SettingsIndex` (every setting, its page, the filter); the root with live summaries and the filter that jumps to the
+  row (scrolled into view, highlighted); ten pages with their own back stack and predictive back.
+- `HomePreview`: the real home content recorded into a `Picture` and drawn scaled over the real wallpaper. The settings
+  window shows the wallpaper and the card clears its pixels. Redrawn on every home re-bind; the stopped home window is
+  laid out by the preview itself.
+- New preferences with home behind them: page indicator, wallpaper scrolling, drawer columns, drawer icon size, label
+  colour (Auto/Light/Dark), label backing (Shadow/Pill/None, pill automatic with high-contrast text), search shortcuts
+  and hand-off rows, haptics, reduce motion.
+- Onboarding (three steps, OxygenOS card), home hint line, `DefaultHomeMonitor` + `WatchdogRules` (M2) with device-
+  protected `DpPrefs`, `FixHomeActivity`, the notification, POST_NOTIFICATIONS asked when the switch is turned on.
+- System page with diagnostics (role, resolved HOME with its direct-boot flag, started locked, device, navigation
+  mode, last cold start, 10 s frame measurement of the home window, boot log with Share), version, licences.
+- Tests: `SettingsIndexTest` (3), `DefaultHomeMonitorTest` (2); JVM total 48. Instrumented `SettingsFlowTest` (2):
+  filter, jump, switch applies to the model, root summary, every page opens.
+
+Decisions and corrections:
+- DESIGN 9 changed: the role dialog is the last onboarding step. On API 35 the PermissionController starts the new
+  home as soon as the role is granted (uid 10194 `START ... HOME`), which left steps 2 and 3, and the OxygenOS card,
+  behind home. Onboarding also closes itself in `onStop` once OneForm is home; a stopped activity gets its result
+  only when it resumes.
+- DESIGN 9 OxygenOS text gains the update line from R4.
+- The hint line sits on the page-indicator band (it covered the bottom row's labels above it) and goes away for good
+  once the drawer or edit mode has been opened.
+- The drawer's `EditText` is created after the first frame (the first EditText costs several ms on the start
+  path); a plain text with the same hint holds its place. The first wallpaper-offset call also moved after the
+  first frame.
+- Diagnostics "last cold start" uses `getStartRequestedUptimeMillis()` on API 33+: the plain start time of a pre-forked
+  process was seconds early (5578 ms shown).
+- Navigation mode is read through the app's `Resources` (the overlay that sets it is missing from
+  `Resources.getSystem()`, which reported three buttons on a gesture image).
+- OnboardingFlowTest not written: it would hand the HOME role around on the shared AVD; the flow was checked by script
+  (acceptance 1, 5, 6 below).
+
+Acceptance (emulator):
+1. Role given to the image launcher; OneForm's app-list entry opens onboarding; Get started, Continue, Set as home app
+   -> system dialog -> select OneForm -> Set as default -> OneForm's home with the hint line; onboarding gone.
+2. Columns +, rows +, switches and chips change home at once (dump `grid`, screenshots); preview re-flows; no Save.
+3. "keyboard" -> one result -> App drawer page, row highlighted; `SettingsFlowTest` covers "subgrid".
+4. Root summaries follow (test reads the Home screen summary after a change).
+5. Switch on + `cmd role add-role-holder ... nexuslauncher` + reboot: "OneForm is no longer your home app / Tap to fix"
+   posted; tap -> role dialog -> OneForm home, notification gone; boot log `watchdog_home_lost`. Switch off: only
+   the log line, no notification.
+6. OxygenOS card absent; with `set debug.forceOplus 1` it appears with the DESIGN 9 text and the watchdog switch
+   (which asks for notification permission).
+7. Diagnostics correct (role, `HomeActivity, starts before unlock`, after the unlock, device, Gestures, cold start,
+   127 frames / 6.3% slow / p95 22 ms after a measurement); Share opens the chooser with the plain-text log.
+8. Every interactive node at least 48 x 48 dp (uiautomator); controls labelled ("Decrease Columns", "Back",
+   switch roles, headings). Font scale 200%: rows grow and wrap, chips and fields fit. TalkBack itself not run.
+9. Staging PSS 32.0 MB before, 36.8 MB 30 s after visiting every page (+4.8 MB, budget 10).
+- Boot test PASS (gate guard quiet) with the watchdog on the resume and boot paths.
+
+Measured (staging): cold start in this session is higher than in earlier phases (374 to 438 ms) because the 3 GB image
+swaps after two reboots. Same-session A/B against the phase 05 build: phase 05 446.5 / 422 ms, phase 07 402.5 / 438 ms
+median, so no regression from phases 06 and 07. The 350 ms budget comparison needs a fresh emulator; phase 12's
+baseline profile is the planned lever.
+
+Observed: after a reboot with the image launcher as the default, OneForm still resumed as home while the user was
+locked (it is the only direct-boot-aware HOME; boot log `home_resume unlocked=false roleHeld=false`), and the image
+launcher took over after the unlock. Consistent with M1's mechanism (PLAN 5.3).

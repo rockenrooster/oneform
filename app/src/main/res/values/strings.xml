@@ -78,4 +78,9 @@
     <string name="drawer_settings">Drawer settings</string>
     <string name="fast_scroller">Alphabet</string>
     <string name="section">Section %1$s</string>
+    <string name="channel_home">Home app</string>
+    <string name="home_lost_title">OneForm is no longer your home app</string>
+    <string name="home_lost_text">Tap to fix.</string>
+    <string name="home_hint">Swipe up for apps. Hold empty space to edit.</string>
+    <string name="dismiss">Dismiss</string>
 </resources>

@@ -16,11 +16,17 @@
         <item name="android:windowSoftInputMode">adjustNothing</item>
     </style>
 
+    <!-- Settings show the real wallpaper through the live preview (DESIGN 12); Compose paints every other pixel. -->
     <style name="Theme.OneForm.Settings" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@color/settings_background</item>
+        <item name="android:windowShowWallpaper">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">false</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>
+
+    <!-- Onboarding (DESIGN 9): over the wallpaper, like the home screen it sets up. -->
+    <style name="Theme.OneForm.Onboarding" parent="Theme.OneForm.Settings" />
 </resources>

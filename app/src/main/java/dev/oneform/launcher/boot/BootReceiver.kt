@@ -14,6 +14,10 @@ class BootReceiver : BroadcastReceiver() {
             else -> return
         }
         val pending = goAsync()
-        (context.applicationContext as OneFormApp).graph.bootLog.event(event) { pending.finish() }
+        (context.applicationContext as OneFormApp).graph.bootLog.event(event) {
+            // PLAN M2: the role check runs on the log's thread, then the broadcast finishes.
+            runCatching { DefaultHomeMonitor.check(context, event) }
+            pending.finish()
+        }
     }
 }

@@ -63,7 +63,14 @@ class DrawerView(
     }
 
     private val fieldBox = LinearLayout(context)
-    val field = EditText(context)
+    /**
+     * The search field is created after home's first frame ([finishBuild]): the first EditText in a process costs
+     * several ms. Until then a plain text with the same hint holds its place.
+     */
+    private var editText: EditText? = null
+    private val placeholder = TextView(context)
+    private val field: EditText get() = editText ?: createField()
+    private val query: String get() = editText?.text?.toString().orEmpty()
     private val clear = ImageView(context)
     private val more = ImageView(context)
     val adapter = AppsAdapter(icons, { e, v -> host.launch(e, v) }, { e, v -> host.longPress(e, v) })
@@ -121,6 +128,32 @@ class DrawerView(
         fieldBox.gravity = Gravity.CENTER_VERTICAL
         fieldBox.setPadding(dp(16f).roundToInt(), 0, dp(4f).roundToInt(), 0)
         fieldBox.addView(ImageView(context).apply { tag = "glyph" }, LinearLayout.LayoutParams(dp(24f).roundToInt(), dp(24f).roundToInt()))
+        placeholder.setText(R.string.search_apps)
+        placeholder.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        placeholder.gravity = Gravity.CENTER_VERTICAL
+        placeholder.setPadding(dp(12f).roundToInt(), 0, dp(4f).roundToInt(), 0)
+        placeholder.setOnClickListener { focusSearch(showKeyboard = true) }
+        fieldBox.addView(placeholder, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        fun button(view: ImageView, desc: Int, onClick: () -> Unit) {
+            view.scaleType = ImageView.ScaleType.CENTER
+            view.contentDescription = context.getString(desc)
+            view.isFocusable = true
+            view.setOnClickListener { onClick() }
+            fieldBox.addView(view, LinearLayout.LayoutParams(dp(Dimens.MIN_TOUCH).roundToInt(), dp(Dimens.MIN_TOUCH).roundToInt()))
+        }
+        button(clear, R.string.clear_search) { editText?.setText("") }
+        clear.visibility = View.GONE
+        button(more, R.string.more_options) { toggleMenu() }
+    }
+
+    /** Main thread, after home's first frame. */
+    fun finishBuild() {
+        if (editText == null) createField()
+    }
+
+    private fun createField(): EditText {
+        val field = EditText(context)
+        editText = field
         field.background = null
         field.setSingleLine()
         field.setHint(R.string.search_apps)
@@ -139,17 +172,12 @@ class DrawerView(
                 true
             } else false
         }
-        fieldBox.addView(field, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
-        fun button(view: ImageView, desc: Int, onClick: () -> Unit) {
-            view.scaleType = ImageView.ScaleType.CENTER
-            view.contentDescription = context.getString(desc)
-            view.isFocusable = true
-            view.setOnClickListener { onClick() }
-            fieldBox.addView(view, LinearLayout.LayoutParams(dp(Dimens.MIN_TOUCH).roundToInt(), dp(Dimens.MIN_TOUCH).roundToInt()))
-        }
-        button(clear, R.string.clear_search) { field.setText("") }
-        clear.visibility = View.GONE
-        button(more, R.string.more_options) { toggleMenu() }
+        field.setTextColor(palette.onSurface)
+        field.setHintTextColor(palette.onSurfaceVariant)
+        val i = fieldBox.indexOfChild(placeholder)
+        fieldBox.removeView(placeholder)
+        fieldBox.addView(field, i, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        return field
     }
 
     fun applyStyle(metrics: HomeMetrics, palette: Palette) {
@@ -163,8 +191,9 @@ class DrawerView(
             cornerRadius = dp(Dimens.R_XL)
         }
         (fieldBox.findViewWithTag<ImageView>("glyph"))?.setImageDrawable(GlyphDrawable(Glyph.SEARCH, dp(24f).roundToInt(), palette.onSurfaceVariant))
-        field.setTextColor(palette.onSurface)
-        field.setHintTextColor(palette.onSurfaceVariant)
+        editText?.setTextColor(palette.onSurface)
+        editText?.setHintTextColor(palette.onSurfaceVariant)
+        placeholder.setTextColor(palette.onSurfaceVariant)
         clear.setImageDrawable(GlyphDrawable(Glyph.CLOSE, dp(20f).roundToInt(), palette.onSurfaceVariant))
         clear.background = StateLayerDrawable(dp(24f), 0, palette.onSurface, palette.accent, dp(Dimens.RING))
         more.setImageDrawable(GlyphDrawable(Glyph.MORE, dp(24f).roundToInt(), palette.onSurfaceVariant))
@@ -205,11 +234,12 @@ class DrawerView(
     fun setUsage(map: Map<ComponentKey, UsageDao.Usage>) {
         usage = map
         rebuildRanker()
-        if (field.text.isEmpty()) render()
+        if (query.isEmpty()) render()
     }
 
     fun applySettings(s: Settings) {
-        val changed = s.drawerSort != settings.drawerSort || s.frequentRow != settings.frequentRow
+        val changed = s.drawerSort != settings.drawerSort || s.frequentRow != settings.frequentRow ||
+            s.searchShortcuts != settings.searchShortcuts || s.searchHandoff != settings.searchHandoff
         settings = s
         if (changed) render()
     }
@@ -217,7 +247,7 @@ class DrawerView(
     fun setShortcuts(index: List<Pair<ShortcutInfo, AppEntry>>) {
         shortcutIndex = index
         shortcutRanker = Ranker(index.map { Prepared((it.first.shortLabel ?: "").toString()) }, IntArray(index.size))
-        if (field.text.isNotEmpty()) render()
+        if (query.isNotEmpty()) render()
     }
 
     private fun rebuildRanker() {
@@ -230,7 +260,7 @@ class DrawerView(
     // ---- rows --------------------------------------------------------------------------------------------------
 
     private fun render() {
-        val q = field.text?.toString().orEmpty()
+        val q = query
         clear.visibility = if (q.isEmpty()) View.GONE else View.VISIBLE
         if (q.isBlank()) renderBrowse() else renderSearch(q)
     }
@@ -278,7 +308,7 @@ class DrawerView(
 
     private fun renderSearch(q: String) {
         val r = ranker ?: return
-        if (!shortcutsRequested) {
+        if (!shortcutsRequested && settings.searchShortcuts) {
             shortcutsRequested = true
             host.loadShortcuts()
         }
@@ -288,15 +318,17 @@ class DrawerView(
         lastResults = hits.map { apps[it.index].label }
         val sIndex = shortcutIndex
         val sr = shortcutRanker
-        if (sIndex != null && sr != null) {
+        if (sIndex != null && sr != null && settings.searchShortcuts) {
             for (h in sr.rank(q, 4)) {
                 val (info, app) = sIndex[h.index]
                 rows += DrawerRow.Shortcut(info, app, null)
             }
         }
         if (hits.isEmpty()) rows += DrawerRow.Message(context.getString(R.string.no_match, q))
-        if (host.canHandoff(true)) rows += DrawerRow.Handoff(true, q)
-        if (host.canHandoff(false)) rows += DrawerRow.Handoff(false, q)
+        if (settings.searchHandoff) {
+            if (host.canHandoff(true)) rows += DrawerRow.Handoff(true, q)
+            if (host.canHandoff(false)) rows += DrawerRow.Handoff(false, q)
+        }
         rail.setLetters(emptyList())
         adapter.submit(rows)
         list.scrollToPosition(0)
@@ -363,6 +395,8 @@ class DrawerView(
 
     // ---- state -------------------------------------------------------------------------------------------------
 
+    fun hasSearchFocus() = editText?.hasFocus() == true
+
     fun canScrollUp() = list.canScrollVertically(-1)
 
     fun scrollToTop() = list.scrollToPosition(0)
@@ -380,13 +414,14 @@ class DrawerView(
     }
 
     fun hideKeyboard() {
-        context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(field.windowToken, 0)
+        val f = editText ?: return
+        context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(f.windowToken, 0)
     }
 
     /** Back inside the drawer (DESIGN 8): the menu, then the search text (the system already hid the keyboard). */
     fun onBack(): Boolean {
         menu?.let { removeView(it); menu = null; return true }
-        if (field.text.isNotEmpty()) {
+        if (query.isNotEmpty()) {
             field.setText("")
             return true
         }
@@ -397,7 +432,7 @@ class DrawerView(
     fun onClosed() {
         menu?.let { removeView(it); menu = null }
         hideKeyboard()
-        if (field.text.isNotEmpty()) field.setText("")
-        field.clearFocus()
+        if (query.isNotEmpty()) field.setText("")
+        editText?.clearFocus()
     }
 }

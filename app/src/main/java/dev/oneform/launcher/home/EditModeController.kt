@@ -119,10 +119,14 @@ class EditModeController(
 
     // ---- enter / exit ------------------------------------------------------------------------------------------
 
+    /** Called once per entry (HomeActivity dismisses the first-run hint). */
+    var onEnter: (() -> Unit)? = null
+
     fun enter() {
         if (active) return
         ensureBuilt()
         active = true
+        onEnter?.invoke()
         if (tray.parent == null) {
             val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
             dragLayer.addView(chips, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, wrap, Gravity.TOP))

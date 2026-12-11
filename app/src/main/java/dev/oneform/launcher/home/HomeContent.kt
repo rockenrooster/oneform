@@ -68,6 +68,7 @@ class HomeContent(
         dock.setGrid(m.dockCount, 1)
         for (i in 0 until dock.childCount) styleIcon(dock.getChildAt(i), m, inDock = true)
         pill.visibility = if (m.showSearchPill) View.VISIBLE else View.GONE
+        indicator.visibility = if (config.pageIndicator) View.VISIBLE else View.INVISIBLE
         indicator.setDarkText(darkText)
     }
 
@@ -82,6 +83,16 @@ class HomeContent(
             palette = palette,
             darkText = darkText,
         )
+        v.labelBacking = labelBacking
+    }
+
+    /** The label backing in use (DESIGN 2.6): the setting, or the pill when the system's high-contrast text is on. */
+    private val labelBacking: String
+        get() = if (config.labelBacking == "shadow" && highContrastText) "pill" else config.labelBacking
+
+    private val highContrastText: Boolean by lazy {
+        runCatching { android.provider.Settings.Secure.getInt(context.contentResolver, "high_text_contrast_enabled", 0) == 1 }
+            .getOrDefault(false)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -99,6 +110,7 @@ class HomeContent(
                 fontScale = resources.configuration.fontScale, insets = ins,
                 cols = c.cols, rows = c.rows, dockCount = c.dockCount, iconScale = c.iconScale,
                 labelSizeSp = c.labelSizeSp, showSearchPill = c.showSearchPill,
+                drawerIconScale = c.drawerIconScale, drawerColumnsSetting = c.drawerColumns,
             ).also {
                 metrics = it
                 apply(it)

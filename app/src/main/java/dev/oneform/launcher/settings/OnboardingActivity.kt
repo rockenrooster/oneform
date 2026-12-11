@@ -1,0 +1,305 @@
+package dev.oneform.launcher.settings
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import dev.oneform.launcher.AppGraph
+import dev.oneform.launcher.OneFormApp
+import dev.oneform.launcher.boot.DefaultHomeMonitor
+import dev.oneform.launcher.boot.OemInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * First run (DESIGN 9, mockup F11, F12): three skippable steps. 1. Welcome; 2. Start with (fresh layout; backups
+ * arrive in phase 08); 3. Optional extras, with the OxygenOS card on OnePlus, OPPO and realme devices. The last
+ * button asks for the home role: Android's PermissionController starts the new home as soon as the role is granted,
+ * so the dialog comes last and ends on OneForm's home, where a one-time hint line waits above the dock.
+ */
+class OnboardingActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val graph = (application as OneFormApp).graph
+        setContent { OfTheme { Onboarding(graph) { removeTask -> if (removeTask) finishAndRemoveTask() else finish() } } }
+    }
+
+    /** The system went home after the role grant; a stopped activity gets its result only on resume, so close here. */
+    override fun onStop() {
+        super.onStop()
+        if (!isFinishing && DefaultHomeMonitor.isHome(this)) finishAndRemoveTask()
+    }
+}
+
+@Composable
+private fun Onboarding(graph: AppGraph, finish: (removeTask: Boolean) -> Unit) {
+    val context = LocalContext.current
+    var step by rememberSaveable { mutableIntStateOf(0) }
+    var isHome by remember { mutableStateOf(DefaultHomeMonitor.isHome(context)) }
+    val scope = rememberCoroutineScope()
+    val role = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        isHome = DefaultHomeMonitor.isHome(context)
+        if (isHome) {
+            goHome(context)   // the system usually did already
+            finish(true)
+        }
+    }
+    BackHandler(enabled = step > 0) { step-- }
+
+    AnimatedContent(step, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) }, label = "onboarding") { st ->
+        when (st) {
+            0 -> Welcome(
+                onPrimary = { step = 1 },
+                onLater = {
+                    // Settings opens in this task; keep the task, close only onboarding.
+                    context.startActivity(Intent(context, SettingsActivity::class.java))
+                    finish(false)
+                },
+            )
+            1 -> StartWith { step = 2 }
+            else -> Optional(graph, if (isHome) "Done" else "Set as home app") {
+                scope.launch(Dispatchers.IO) {
+                    if (graph.dpPrefs.homeHint == 0) graph.dpPrefs.homeHint = 1
+                    withContext(Dispatchers.Main) {
+                        if (isHome) {
+                            goHome(context)
+                            finish(true)
+                        } else {
+                            role.launch(homeRoleIntent(context))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Steps(current: Int) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 16.dp).semantics(mergeDescendants = true) { contentDescription = "Step ${current + 1} of 3" },
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        repeat(3) { i ->
+            Box(
+                Modifier.padding(horizontal = 4.dp).size(if (i == current) 20.dp else 8.dp, 8.dp).clip(CircleShape)
+                    .background(if (i == current) Colors.primary else Colors.outlineVariant),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Welcome(onPrimary: () -> Unit, onLater: () -> Unit) {
+    // The wallpaper shows above the panel: OneForm's home screen is the wallpaper first (DESIGN 1).
+    Column(Modifier.fillMaxSize()) {
+        Spacer(Modifier.weight(1f))
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(Colors.surface)
+                .navigationBarsPadding().padding(horizontal = 24.dp, vertical = 24.dp),
+        ) {
+            Text("OneForm", style = MaterialTheme.typography.displaySmall, color = Colors.onSurface, modifier = Modifier.semantics { heading() })
+            Spacer(Modifier.height(4.dp))
+            Text("A fast, quiet home screen.", style = MaterialTheme.typography.titleMedium, color = Colors.onSurfaceVariant)
+            Spacer(Modifier.height(16.dp))
+            for (fact in listOf("No account, no ads, no network access", "Your layout, backed up as a file you can read", "Everything can be undone")) {
+                Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Glyph(dev.oneform.launcher.ui.GlyphDrawable.Glyph.CHECK, Colors.primary, 20.dp)
+                    Spacer(Modifier.size(12.dp))
+                    Text(fact, style = MaterialTheme.typography.bodyMedium, color = Colors.onSurface)
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+            FilledButton("Get started", Modifier.fillMaxWidth(), height = 56.dp, onClick = onPrimary)
+            Spacer(Modifier.height(4.dp))
+            TextButton("Not now", Modifier.fillMaxWidth(), onClick = onLater)
+            Steps(0)
+        }
+    }
+}
+
+@Composable
+private fun StepPage(title: String, subtitle: String, step: Int, button: String, onButton: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().background(Colors.surface).statusBarsPadding().navigationBarsPadding()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            Text(
+                title, style = MaterialTheme.typography.headlineSmall, color = Colors.onSurface,
+                modifier = Modifier.padding(start = 8.dp, top = 32.dp).semantics { heading() },
+            )
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Colors.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 16.dp))
+            content()
+        }
+        Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
+            FilledButton(button, Modifier.fillMaxWidth(), height = 56.dp, onClick = onButton)
+            Steps(step)
+        }
+    }
+}
+
+@Composable
+private fun Card(modifier: Modifier = Modifier, outlined: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier.padding(vertical = 6.dp).fillMaxWidth().clip(shape).background(Colors.surfaceContainerHigh)
+            .then(if (outlined) Modifier.border(1.dp, Colors.outlineVariant, shape) else Modifier)
+            .padding(16.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun StartWith(onContinue: () -> Unit) {
+    var choice by rememberSaveable { mutableIntStateOf(0) }
+    StepPage("Start with", "You can change everything later.", 1, "Continue", onContinue) {
+        Option("A fresh layout", "Phone, messages, browser and camera in the dock; every app in the drawer.", choice == 0, true) { choice = 0 }
+        Option("A OneForm backup", "Available in a later version", choice == 1, false) { choice = 1 }
+    }
+}
+
+@Composable
+private fun Option(title: String, text: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        Modifier.padding(vertical = 6.dp).fillMaxWidth().alpha(if (enabled) 1f else 0.38f)
+            .ofState(source, shape, layer = Colors.primary, pressedAlpha = 0.16f,
+                base = if (selected) Colors.primaryContainer else Colors.surfaceContainerHigh)
+            .then(if (selected) Modifier.border(2.dp, Colors.primary, shape) else Modifier)
+            .selectable(selected, source, null, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .padding(16.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, color = if (selected) Colors.onPrimaryContainer else Colors.onSurface)
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = if (selected) Colors.onPrimaryContainer else Colors.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun Optional(graph: AppGraph, button: String, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val state by produceState<Pair<Boolean, Boolean>?>(null) {
+        value = withContext(Dispatchers.IO) { OemInfo.isOplus(context) to graph.dpPrefs.watchdog }
+    }
+    var watchdog by remember { mutableStateOf<Boolean?>(null) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    StepPage("Optional", "You can change these later in Settings.", 2, button, onDone) {
+        Card(Modifier.alpha(0.38f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Notification dots", style = MaterialTheme.typography.titleMedium, color = Colors.onSurface, modifier = Modifier.weight(1f))
+                Switch(checked = false, onCheckedChange = null, enabled = false)
+            }
+            Text(
+                "Show a dot on apps with unread notifications. Available in a later version.",
+                style = MaterialTheme.typography.bodyMedium, color = Colors.onSurfaceVariant,
+            )
+        }
+        if (state?.first == true) {
+            Card(outlined = true) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("On OxygenOS", style = MaterialTheme.typography.titleMedium, color = Colors.onSurface, modifier = Modifier.weight(1f).semantics { heading() })
+                    Text(Build.MODEL, style = MaterialTheme.typography.labelSmall, color = Colors.onSurfaceVariant)
+                }
+                for (p in OXYGEN_NOTES) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(p, style = MaterialTheme.typography.bodyMedium, color = Colors.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(4.dp))
+                val on = watchdog ?: state?.second ?: false
+                SwitchRowBare("Tell me if my home app changes", "A notification with a one-tap fix", on) { v ->
+                    watchdog = v
+                    scope.launch(Dispatchers.IO) { graph.dpPrefs.watchdog = v }
+                    if (v && Build.VERSION.SDK_INT >= 33 &&
+                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                TextButton("Battery settings (optional)") {
+                    runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                }
+            }
+        }
+    }
+}
+
+/** DESIGN 9, plus the update case from R4 (docs/research/oneplus.md). */
+private val OXYGEN_NOTES = listOf(
+    "Recents and the swipe-home animation always come from the OnePlus launcher. Keep it installed and enabled.",
+    "With gesture navigation, going home can pause for a moment. That pause is in OxygenOS; button navigation does not have it.",
+    "OneForm starts before you unlock, so it stays your home app after a restart. After a system update, check Settings > Apps > Default apps > Home app.",
+)
+
+/** A switch line inside a card (no row inset). */
+@Composable
+private fun SwitchRowBare(title: String, summary: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Row(
+        Modifier.fillMaxWidth().ofState(source, RoundedCornerShape(12.dp))
+            .toggleable(checked, source, null, true, Role.Switch, onChange)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Colors.onSurface)
+            Text(summary, style = MaterialTheme.typography.bodyMedium, color = Colors.onSurfaceVariant)
+        }
+        Switch(checked, null, colors = SwitchDefaults.colors(checkedTrackColor = Colors.primary, checkedThumbColor = Colors.onPrimary))
+    }
+}

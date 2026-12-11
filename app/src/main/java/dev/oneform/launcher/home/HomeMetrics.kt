@@ -24,6 +24,8 @@ class HomeMetrics(
     labelSizeSp: Float = TypeScale.LABEL_ICON,
     val showSearchPill: Boolean = true,
     val dockLabels: Boolean = false,
+    drawerIconScale: Float = 1f,
+    drawerColumnsSetting: Int = 0,
 ) {
     private fun dp(v: Float) = v * density
 
@@ -69,8 +71,12 @@ class HomeMetrics(
     val dockIconPx: Int = min(iconPx.toFloat(), dp(Dimens.DOCK_H) - dp(12f)).roundToInt()
 
     /** The drawer has its own rows (92 dp), so its icons keep the full size whatever the workspace cells allow. */
-    val drawerIconPx: Int = (dp(Dimens.ICON) * iconScale).coerceAtMost(dp(Dimens.DRAWER_ROW_H) - dp(30f)).roundToInt()
+    val drawerIconPx: Int = (dp(Dimens.ICON) * drawerIconScale).coerceAtMost(dp(Dimens.DRAWER_ROW_H) - dp(30f)).roundToInt()
 
     /** DESIGN 2.3: 5 columns, 7 on widths of 600 dp and more. */
-    val drawerColumns: Int = if (width / density >= 600f) 7 else Dimens.DRAWER_COLUMNS
+    val drawerColumns: Int = when {
+        drawerColumnsSetting > 0 -> drawerColumnsSetting
+        width / density >= 600f -> 7
+        else -> Dimens.DRAWER_COLUMNS
+    }
 }

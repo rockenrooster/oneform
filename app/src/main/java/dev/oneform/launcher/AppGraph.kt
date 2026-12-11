@@ -47,6 +47,14 @@ class AppGraph(val app: Context) {
         LauncherModel(app, modelHandler, unlockGate, iconLoader, userSerials, { appsRepository }, { shortcutRepository }, { widgetHost })
     }
 
+    /** Main thread: run after home re-binds (settings previews redraw from the real home). */
+    val homeListeners = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
+
+    /** Home window frame statistics from Settings > System > Measure (phase 07): count, janky %, p95 ms. */
+    @Volatile var lastFrameStats: Triple<Int, Float, Float>? = null
+
+    val dpPrefs by lazy { dev.oneform.launcher.boot.DpPrefs(app) }
+
     /** The live home activity, for the debug receiver. */
     @Volatile var home: WeakReference<HomeActivity>? = null
 }

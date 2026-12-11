@@ -111,6 +111,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         var layout: HomeLayout? = null
         var appCount = 0
         var bound = false
+        var hint: View? = null
         lateinit var bar: DropTargetBar
         lateinit var snackbar: Snackbar
         lateinit var drag: DragController
@@ -222,9 +223,9 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         val state = StateController(this, dragLayer, home, workspace, scrim, drawer) { p ->
             views?.let { updateSystemBars(it, p) }
         }
-        val hints = WallpaperHints(this, graph.modelHandler) { dark ->
+        val hints = WallpaperHints(this, graph.modelHandler) { _ ->
             views?.let {
-                it.home.darkText = dark
+                it.home.darkText = labelsDark(it)
                 it.home.restyle()
                 updateSystemBars(it, it.state.progress)
             }
@@ -297,6 +298,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         applyOverlayInsets(v, dragLayer.insets)
         workspace.onPagePosition = { pos ->
             indicator.position = pos
+            updateWallpaperOffset(pos)
             if (kotlin.math.abs(pos - pos.roundToInt()) < 0.01f) v.edit.onPageChanged()
         }
         home.onMetricsChanged = { m -> drawer.applyStyle(m, palette) }
@@ -306,8 +308,9 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         }
         state.drawerBack = { drawer.onBack() }
         state.onStateChanged = { st ->
+            if (st == StateController.State.DRAWER) views?.let { dismissHint(it) }
             if (st == StateController.State.HOME) drawer.onClosed()
-            else if (v.settings.drawerKeyboard && !drawer.field.hasFocus()) drawer.focusSearch(showKeyboard = true)
+            else if (v.settings.drawerKeyboard && !drawer.hasSearchFocus()) drawer.focusSearch(showKeyboard = true)
         }
 
         holdFirstDraw()
@@ -354,6 +357,16 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         for (page in v.workspace.pages) page.setGrid(settings.cols, settings.rows)
         v.edit.onPageChanged()
         v.drawer.applySettings(settings)
+        dev.oneform.launcher.ui.Haptics.enabled = settings.haptics
+        dev.oneform.launcher.ui.Compat.reduceMotionSetting = settings.reduceMotion
+        v.home.darkText = labelsDark(v)
+        v.home.restyle()
+        updateSystemBars(v, v.state.progress)
+        if (fullyDrawnReported) {
+            wallpaperPages = -1
+            updateWallpaperOffset(v.workspace.scrollX.toFloat() / v.workspace.width.coerceAtLeast(1))
+        }
+        notifyHomeListeners()
     }
 
     override fun bindUsage(usage: Map<ComponentKey, dev.oneform.launcher.data.UsageDao.Usage>) {
@@ -441,9 +454,130 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             releaseFirstDraw()
             if (!fullyDrawnReported) {
                 fullyDrawnReported = true
-                dragLayer.viewTreeObserver.registerFrameCommitCallback { reportFullyDrawn() }
+                dragLayer.viewTreeObserver.registerFrameCommitCallback {
+                    reportFullyDrawn()
+                    // Deferred from the start path: the drawer's search field and the wallpaper offsets.
+                    dragLayer.post {
+                        views?.drawer?.finishBuild()
+                        wallpaperPages = -1
+                        views?.let { updateWallpaperOffset(it.workspace.scrollX.toFloat() / it.workspace.width.coerceAtLeast(1)) }
+                    }
+                    // Settings > System > Diagnostics: process start to this frame (cold starts only).
+                    // API 33+: when the system asked for the process (a pre-forked one may be seconds older).
+                    val start = if (android.os.Build.VERSION.SDK_INT >= 33) android.os.Process.getStartRequestedUptimeMillis()
+                    else android.os.Process.getStartUptimeMillis()
+                    val ms = android.os.SystemClock.uptimeMillis() - start
+                    if (ms < 10_000) graph.modelHandler.post { graph.dpPrefs.lastColdStartMs = ms }
+                }
+            }
+            showHomeHint(v)
+        }
+        notifyHomeListeners()
+    }
+
+    /** Settings previews draw the real home content (phase 07). */
+    fun previewSource(): View? = views?.home
+    fun previewMetrics(): HomeMetrics? = views?.home?.metrics
+
+    private fun notifyHomeListeners() {
+        if (graph.homeListeners.isEmpty()) return
+        dragLayer.post { graph.homeListeners.forEach { it() } }
+    }
+
+    /** Label colour (DESIGN 2.6): Auto follows the wallpaper's hint; Light and Dark force it. */
+    private fun labelsDark(v: Views): Boolean = when (v.settings.labelColor) {
+        "light" -> false
+        "dark" -> true
+        else -> v.hints.darkText
+    }
+
+    private var wallpaperPages = -1
+    private fun dpi(v: Float): Int = (dp(v) + 0.5f).toInt()
+
+    /** Wallpaper scrolling (Settings > Home screen): the wallpaper follows the pages, or stays centred. */
+    private fun updateWallpaperOffset(pos: Float) {
+        val v = views ?: return
+        val token = dragLayer.windowToken ?: return
+        val wm = android.app.WallpaperManager.getInstance(this)
+        val n = v.workspace.pageCount
+        if (!v.settings.wallpaperScroll || n < 2) {
+            if (wallpaperPages != 0) {
+                wallpaperPages = 0
+                wm.setWallpaperOffsetSteps(1f, 1f)
+                wm.setWallpaperOffsets(token, 0.5f, 0.5f)
+            }
+            return
+        }
+        if (wallpaperPages != n) {
+            wallpaperPages = n
+            wm.setWallpaperOffsetSteps(1f / (n - 1), 1f)
+        }
+        wm.setWallpaperOffsets(token, (pos / (n - 1)).coerceIn(0f, 1f), 0.5f)
+    }
+
+    /** One dismissible line above the dock after onboarding (DESIGN 9). */
+    private fun showHomeHint(v: Views) {
+        graph.modelHandler.post {
+            if (graph.dpPrefs.homeHint != 1) return@post
+            runOnUiThread {
+                if (v.hint != null) return@runOnUiThread
+                val hint = android.widget.TextView(this).apply {
+                    setText(dev.oneform.launcher.R.string.home_hint)
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, dev.oneform.launcher.ui.TypeScale.BODY)
+                    setTextColor(v.palette.onSurface)
+                    gravity = Gravity.CENTER
+                    minHeight = dpi(48f)
+                    setPadding(dpi(20f), 0, dpi(20f), 0)
+                    background = dev.oneform.launcher.ui.StateLayerDrawable(
+                        dp(24f), Palette.withAlpha(v.palette.surfaceContainerHigh, 0.94f), v.palette.onSurface, v.palette.accent, dp(dev.oneform.launcher.ui.Dimens.RING),
+                    )
+                    isFocusable = true
+                    contentDescription = getString(dev.oneform.launcher.R.string.home_hint) + ". " + getString(dev.oneform.launcher.R.string.dismiss)
+                    setOnClickListener { dismissHint(v) }
+                }
+                // Centred on the page-indicator band, just above the dock: it overlaps no icon or label.
+                val m = v.home.metrics
+                val lp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dpi(48f), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                lp.bottomMargin = if (m != null) (m.height - (m.indicatorTop + m.indicatorBottom) / 2f - dp(24f)).roundToInt() else dpi(200f)
+                dragLayer.addView(hint, lp)
+                v.hint = hint
+                v.edit.onEnter = { dismissHint(v) }
             }
         }
+    }
+
+    /** The hint goes for good once tapped, or once the user opened the drawer or edit mode (what it teaches). */
+    private fun dismissHint(v: Views) {
+        val hint = v.hint ?: return
+        dragLayer.removeView(hint)
+        v.hint = null
+        v.edit.onEnter = null
+        graph.modelHandler.post { graph.dpPrefs.homeHint = 2 }
+    }
+
+    /** Settings > System > Measure: frame times of this window for [ms] (DESIGN M5 diagnostics). */
+    fun measureFrames(ms: Long) {
+        val thread = android.os.HandlerThread("of-frames").apply { start() }
+        val handler = android.os.Handler(thread.looper)
+        val totals = ArrayList<Float>()
+        var janky = 0
+        val listener = android.view.Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+            if (metrics.getMetric(android.view.FrameMetrics.FIRST_DRAW_FRAME) == 1L) return@OnFrameMetricsAvailableListener
+            val total = metrics.getMetric(android.view.FrameMetrics.TOTAL_DURATION) / 1_000_000f
+            val deadline = if (android.os.Build.VERSION.SDK_INT >= 31) metrics.getMetric(android.view.FrameMetrics.DEADLINE) / 1_000_000f else 16.7f
+            totals += total
+            if (total > deadline) janky++
+        }
+        window.addOnFrameMetricsAvailableListener(listener, handler)
+        dragLayer.postDelayed({
+            runCatching { window.removeOnFrameMetricsAvailableListener(listener) }
+            handler.post {
+                val sorted = totals.sorted()
+                val p95 = if (sorted.isEmpty()) 0f else sorted[((sorted.size - 1) * 0.95f).roundToInt()]
+                graph.lastFrameStats = Triple(sorted.size, if (sorted.isEmpty()) 0f else janky * 100f / sorted.size, p95)
+                thread.quitSafely()
+            }
+        }, ms)
     }
 
     override fun bindApps(apps: List<AppEntry>) {
@@ -1188,6 +1322,8 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
 
     override fun onResume() {
         super.onResume()
+        // PLAN M2: remember that OneForm is home (device-protected prefs; also fine before the unlock).
+        graph.modelHandler.post { dev.oneform.launcher.boot.DefaultHomeMonitor.check(this, "resume") }
         if (firstResume) {
             firstResume = false
             graph.bootLog.event("home_resume")
@@ -1284,7 +1420,17 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             "page" -> v.workspace.snapToPage(intent.getIntExtra("page", 0), animate = true)
             "seed" -> graph.model.debugSeed(intent.getIntExtra("pages", 3))
             "set_grid" -> graph.model.setGrid(intent.getIntExtra("cols", 5), intent.getIntExtra("rows", 6))
-            "set" -> graph.model.setValue(intent.getStringExtra("key") ?: return false, intent.getStringExtra("value") ?: return false)
+            "set" -> {
+                val key = intent.getStringExtra("key") ?: return false
+                val value = intent.getStringExtra("value") ?: return false
+                when (key) {
+                    "debug.forceOplus" -> graph.modelHandler.post { graph.dpPrefs.forceOplus = value == "1" || value == "true" }
+                    "debug.homeHint" -> graph.modelHandler.post { graph.dpPrefs.homeHint = value.toInt() }
+                    "debug.watchdog" -> graph.modelHandler.post { graph.dpPrefs.watchdog = value == "1" || value == "true" }
+                    else -> graph.model.setValue(key, value)
+                }
+            }
+            "measure_frames" -> measureFrames(intent.getLongExtra("ms", 10_000))
             "place" -> graph.model.debugPlace(
                 intent.getStringExtra("pkg") ?: return false, intent.getIntExtra("page", 0),
                 intent.getIntExtra("x", 0), intent.getIntExtra("y", 0),

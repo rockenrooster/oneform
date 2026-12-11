@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- Only for the opt-in home-app watchdog (PLAN M2); asked when its switch is turned on. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".OneFormApp"
@@ -56,6 +58,22 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- First run (DESIGN 9): opened from the app-list entry while OneForm is not the home app. -->
+        <activity
+            android:name=".settings.OnboardingActivity"
+            android:exported="false"
+            android:taskAffinity="dev.oneform.launcher.settings"
+            android:theme="@style/Theme.OneForm.Onboarding" />
+
+        <!-- The watchdog notification's target: the system's home-app dialog, nothing else (PLAN M2). -->
+        <activity
+            android:name=".boot.FixHomeActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- requestPinShortcut from other apps (phase 04, R6): accepted at once, placed automatically. -->
         <activity

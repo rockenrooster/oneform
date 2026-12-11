@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status-bar icon: a house outline, white on transparent. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M12,3L3,10.5V21h6.5v-6h5v6H21V10.5L12,3zM19,19h-2.5v-6h-9v6H5v-7.6l7,-5.8 7,5.8V19z"/>
+</vector>

@@ -83,6 +83,12 @@ class LauncherModel(
         handler.post { if (loaded) rebind() else load() }
     }
 
+    /** Loads without a home screen (Settings opened first): binds nothing. */
+    fun ensureLoaded() = handler.post { if (!loaded) load() }
+
+    /** Main thread: called with each new settings snapshot (Settings screens). */
+    val settingsListeners = java.util.concurrent.CopyOnWriteArraySet<(Settings) -> Unit>()
+
     fun stop(cb: Callbacks) {
         if (callbacks?.get() === cb) callbacks = null
     }
@@ -110,6 +116,8 @@ class LauncherModel(
         icons.iconDb = iconDb
         icons.sizePx = iconSizePx(settings)
         post { it.bindSettings(settings) }
+        val loadedSettings = settings
+        main.post { settingsListeners.forEach { it(loadedSettings) } }
 
         if (!prefs.layoutInitialized) {
             apps = loadApps()
@@ -425,6 +433,7 @@ class LauncherModel(
         currentSettings = next
         prefs.save(next)
         post { it.bindSettings(next) }
+        main.post { settingsListeners.forEach { it(next) } }
         post { it.bindLayout(visibleLayout(), complete = true) }
         if (iconSizePx(next) != iconSizePx(prev)) {
             icons.sizePx = iconSizePx(next)

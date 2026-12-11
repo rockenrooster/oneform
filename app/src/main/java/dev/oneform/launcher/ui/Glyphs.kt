@@ -14,7 +14,8 @@ import androidx.annotation.ColorInt
  * vector resources on the home screen's start path.
  */
 class GlyphDrawable(private val glyph: Glyph, private val sizePx: Int, @ColorInt color: Int) : Drawable() {
-    enum class Glyph { WIDGETS, WALLPAPER, GRID, SETTINGS, HOME, TRASH, PLUS, MINUS, CHECK, CLOSE, INFO, EDIT, HANDLE, SEARCH, MORE }
+    enum class Glyph { WIDGETS, WALLPAPER, GRID, SETTINGS, HOME, TRASH, PLUS, MINUS, CHECK, CLOSE, INFO, EDIT, HANDLE, SEARCH, MORE,
+        DOCK, APPS, SHAPES, FOLDER, GESTURE, BELL, ARCHIVE, BACK, CHEVRON }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -103,6 +104,40 @@ class GlyphDrawable(private val glyph: Glyph, private val sizePx: Int, @ColorInt
             }
             Glyph.MORE -> for (cy in listOf(6f, 12f, 18f)) canvas.drawCircle(x(12f), y(cy), 1f * s, paint)
             Glyph.HANDLE -> for (cx in listOf(9f, 15f)) for (cy in listOf(7f, 12f, 17f)) canvas.drawCircle(x(cx), y(cy), 0.9f * s, paint)
+            Glyph.DOCK -> {
+                r.set(x(3f), y(15f), x(21f), y(20.5f)); canvas.drawRoundRect(r, 2.5f * s, 2.5f * s, paint)
+                for (cx in listOf(5f, 10.5f, 16f)) { r.set(x(cx), y(5.5f), x(cx + 3.5f), y(9f)); canvas.drawRoundRect(r, 1f * s, 1f * s, paint) }
+            }
+            Glyph.APPS -> for (cx in listOf(6f, 12f, 18f)) for (cy in listOf(6f, 12f, 18f)) canvas.drawCircle(x(cx), y(cy), 1.6f * s, paint)
+            Glyph.SHAPES -> {
+                canvas.drawCircle(x(8.5f), y(8.5f), 4.5f * s, paint)
+                r.set(x(12.5f), y(12.5f), x(20.5f), y(20.5f)); canvas.drawRoundRect(r, 2f * s, 2f * s, paint)
+            }
+            Glyph.FOLDER -> {
+                path.moveTo(x(3.5f), y(6.5f)); path.lineTo(x(9.5f), y(6.5f)); path.lineTo(x(11.5f), y(8.5f)); path.lineTo(x(20.5f), y(8.5f))
+                path.lineTo(x(20.5f), y(18.5f)); path.lineTo(x(3.5f), y(18.5f)); path.close()
+            }
+            Glyph.GESTURE -> {
+                path.moveTo(x(12f), y(20f)); path.lineTo(x(12f), y(5f))
+                path.moveTo(x(7f), y(10f)); path.lineTo(x(12f), y(5f)); path.lineTo(x(17f), y(10f))
+            }
+            Glyph.BELL -> {
+                path.moveTo(x(5f), y(17f)); path.lineTo(x(19f), y(17f))
+                path.moveTo(x(7f), y(17f)); path.lineTo(x(7f), y(10.5f))
+                r.set(x(7f), y(5.5f), x(17f), y(15.5f)); path.arcTo(r, 180f, 180f)
+                path.lineTo(x(17f), y(17f))
+                path.moveTo(x(10.5f), y(20f)); path.lineTo(x(13.5f), y(20f))
+            }
+            Glyph.ARCHIVE -> {
+                r.set(x(3f), y(4f), x(21f), y(8f)); canvas.drawRoundRect(r, 1f * s, 1f * s, paint)
+                path.moveTo(x(5f), y(8f)); path.lineTo(x(5f), y(20f)); path.lineTo(x(19f), y(20f)); path.lineTo(x(19f), y(8f))
+                path.moveTo(x(10f), y(12f)); path.lineTo(x(14f), y(12f))
+            }
+            Glyph.BACK -> {
+                path.moveTo(x(19f), y(12f)); path.lineTo(x(5f), y(12f))
+                path.moveTo(x(11f), y(6f)); path.lineTo(x(5f), y(12f)); path.lineTo(x(11f), y(18f))
+            }
+            Glyph.CHEVRON -> { path.moveTo(x(9f), y(6f)); path.lineTo(x(15f), y(12f)); path.lineTo(x(9f), y(18f)) }
             Glyph.CLOSE -> {
                 path.moveTo(x(6f), y(6f)); path.lineTo(x(18f), y(18f)); path.moveTo(x(18f), y(6f)); path.lineTo(x(6f), y(18f))
             }

@@ -306,8 +306,10 @@ Search:
 Shown by `OnboardingActivity` when OneForm is opened and is not the home app, or on first run. Three screens at
 most, each skippable, progress dots at the bottom.
 
-1. **Welcome**: wordmark, "A fast, quiet home screen.", primary button "Set as home app" (system role dialog),
-   text button "Not now" (opens Settings).
+1. **Welcome**: wordmark, "A fast, quiet home screen.", primary button "Get started", text button "Not now" (opens
+   Settings). (Phase 07: the role dialog moved to the last step. Android's PermissionController starts the new home
+   the moment the role is granted, so a dialog on the first screen left steps 2 and 3, and the OxygenOS card,
+   behind home.)
 2. **Start with**: "A fresh layout" (default; preview of the dock filled with the device's phone, messages, browser
    and camera apps) or "A OneForm backup" (file picker). Button "Continue".
 3. **Optional**: cards with switches. "Notification dots" (opens notification access; see section 11). Only on
@@ -317,12 +319,14 @@ most, each skippable, progress dots at the bottom.
    > Recents and the swipe-home animation always come from the OnePlus launcher. Keep it installed and enabled.
    > With gesture navigation, going home can pause for a moment. That pause is in OxygenOS; button navigation
    > does not have it.
-   > OneForm starts before you unlock, so it stays your home app after a restart.
+   > OneForm starts before you unlock, so it stays your home app after a restart. After a system update, check
+   > Settings > Apps > Default apps > Home app. (Line added after R4, docs/research/oneplus.md.)
    > [switch] Tell me if my home app changes: a notification with a one-tap fix.
    > [text button] Battery settings (optional)
 
-   Button "Done" goes home, where one dismissible hint line sits above the dock once: "Swipe up for apps. Hold empty
-   space to edit."
+   The last button is "Set as home app" (the system role dialog; the system then goes home by itself), or "Done"
+   when OneForm already is the home app. Home shows one dismissible hint line above the dock once: "Swipe up for
+   apps. Hold empty space to edit."
 
 The wording of the notes is revised after R4 and the owner's 12R check (PLAN section 5.5).
 

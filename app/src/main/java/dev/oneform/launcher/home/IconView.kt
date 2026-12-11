@@ -64,6 +64,15 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
     private var mutedColor = 0
     private var labelLayout: android.text.StaticLayout? = null
 
+    /** Label backing on the wallpaper (DESIGN 2.6): "shadow", "pill" or "none". */
+    var labelBacking = "shadow"
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     fun setSearchStyle(positions: IntArray?, best: Boolean) {
         emphasis = positions
         tile = best
@@ -235,7 +244,14 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
             val fm = labelPaint.fontMetrics
             val baseline = lineTop + (labelLine - (fm.descent - fm.ascent)) / 2f - fm.ascent
             val x = width / 2f
-            if (onWallpaper) {
+            if (onWallpaper && labelBacking == "pill") {
+                // Pill: black 38% (white 55% under dark text), r-sm, padding 2 x 6.
+                val half = minOf(labelPaint.measureText(shownLabel, 0, shownLabel.length) / 2f + dp(6f), width / 2f)
+                fillPaint.color = if (darkText) 0x8CFFFFFF.toInt() else 0x61000000
+                cellRect.set(x - half, lineTop + dp(0f), x + half, lineTop + labelLine)
+                canvas.drawRoundRect(cellRect, dp(Dimens.R_SM), dp(Dimens.R_SM), fillPaint)
+                canvas.drawText(shownLabel, 0, shownLabel.length, x, baseline, labelPaint)
+            } else if (onWallpaper && labelBacking == "shadow") {
                 // Two-layer shadow (DESIGN 2.6), drawn as Launcher3 does: the text twice, one shadow each.
                 if (darkText) {
                     labelPaint.setShadowLayer(dp(4f), 0f, 0f, 0x80FFFFFF.toInt())

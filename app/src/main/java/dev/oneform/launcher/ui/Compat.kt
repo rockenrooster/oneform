@@ -38,8 +38,11 @@ object Compat {
     }
 
     /** Reduced motion (DESIGN 4): animator duration scale 0, or the "remove animations" accessibility setting. */
+    /** Settings > System > Reduce motion. */
+    @Volatile var reduceMotionSetting = false
+
     fun reducedMotion(context: Context): Boolean {
-        if (!ValueAnimator.areAnimatorsEnabled()) return true
+        if (reduceMotionSetting || !ValueAnimator.areAnimatorsEnabled()) return true
         return Settings.Global.getFloat(context.contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) == 0f
     }
 }
