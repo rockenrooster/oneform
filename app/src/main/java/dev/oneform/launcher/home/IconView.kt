@@ -1,0 +1,210 @@
+package dev.oneform.launcher.home
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.text.TextPaint
+import android.text.TextUtils
+import android.view.View
+import dev.oneform.launcher.model.ComponentKey
+import dev.oneform.launcher.model.ItemInfo
+import dev.oneform.launcher.ui.Dimens
+import dev.oneform.launcher.ui.Motion
+import dev.oneform.launcher.ui.Palette
+import dev.oneform.launcher.ui.dp
+
+/**
+ * An app icon with an optional label (DESIGN 3 "IconView"): one class for workspace, dock and drawer. Draws the
+ * interaction states of DESIGN 2.7 itself: pressed (icon scales to 0.92 in 80 ms and darkens 18%, fades out in
+ * 150 ms), focused (cell fill + accent ring) and hover (cell fill).
+ *
+ * [onWallpaper]: labels are light (or dark) with a shadow; otherwise they sit on a panel in `on-surface`.
+ */
+class IconView(context: Context, private val onWallpaper: Boolean) : View(context) {
+    var key: ComponentKey? = null
+        private set
+    var item: ItemInfo? = null
+
+    private var icon: Bitmap? = null
+    private var label: CharSequence = ""
+    private var shownLabel: CharSequence = ""
+
+    private var iconSize = 0
+    private var labelGap = 0
+    private var labelLine = 0
+    private var showLabel = true
+
+    private var darkText = false
+    private var ringColor = Color.WHITE
+    private var panelStateColor = Color.BLACK
+
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        textAlign = Paint.Align.CENTER
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val iconRect = RectF()
+    private val cellRect = RectF()
+    private val tmp = Rect()
+
+    private var pressProgress = 0f
+    private var pressAnim: ValueAnimator? = null
+    private var wasPressed = false
+
+    init {
+        isClickable = true
+        isFocusable = true
+        defaultFocusHighlightEnabled = false   // the focused state is drawn here (DESIGN 2.7)
+        ringPaint.strokeWidth = dp(Dimens.RING)
+    }
+
+    fun bind(key: ComponentKey, label: CharSequence, icon: Bitmap?) {
+        this.key = key
+        this.label = label
+        this.icon = icon
+        contentDescription = label
+        updateShownLabel()
+        invalidate()
+    }
+
+    fun setIcon(bitmap: Bitmap?) {
+        icon = bitmap
+        invalidate()
+    }
+
+    fun hasIcon() = icon != null
+
+    /** Sizes from [HomeMetrics]; [labelColor] is used on panels, [darkText] on the wallpaper. */
+    fun applyStyle(
+        iconPx: Int, labelTextPx: Float, labelLinePx: Int, labelGapPx: Int, showLabel: Boolean,
+        palette: Palette, darkText: Boolean,
+    ) {
+        iconSize = iconPx
+        labelLine = labelLinePx
+        labelGap = labelGapPx
+        this.showLabel = showLabel
+        this.darkText = darkText
+        labelPaint.textSize = labelTextPx
+        labelPaint.color = when {
+            !onWallpaper -> palette.onSurface
+            darkText -> 0xFF1B1C1E.toInt()
+            else -> Color.WHITE
+        }
+        ringColor = palette.accent
+        panelStateColor = palette.onSurface
+        ringPaint.color = ringColor
+        updateShownLabel()
+        requestLayout()
+        invalidate()
+    }
+
+    /** The icon's bounds inside this view, for launch animations and drag views. */
+    fun iconBounds(out: Rect) {
+        computeIconRect()
+        iconRect.round(out)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        updateShownLabel()
+    }
+
+    private fun updateShownLabel() {
+        val avail = (width - dp(Dimens.LABEL_SIDE * 2)).coerceAtLeast(0f)
+        shownLabel = if (avail <= 0f) label else TextUtils.ellipsize(label, labelPaint, avail, TextUtils.TruncateAt.END)
+    }
+
+    private fun contentHeight() = iconSize + if (showLabel) labelGap + labelLine else 0
+
+    private fun computeIconRect() {
+        val top = (height - contentHeight()) / 2f
+        val left = (width - iconSize) / 2f
+        iconRect.set(left, top, left + iconSize, top + iconSize)
+    }
+
+    override fun drawableStateChanged() {
+        super.drawableStateChanged()
+        val pressed = isPressed
+        if (pressed != wasPressed) {
+            wasPressed = pressed
+            pressAnim?.cancel()
+            pressAnim = ValueAnimator.ofFloat(pressProgress, if (pressed) 1f else 0f).apply {
+                duration = if (pressed) Motion.PRESS_IN_MS else Motion.PRESS_OUT_MS
+                interpolator = if (pressed) Motion.EASE_OUT else Motion.EASE_STD
+                addUpdateListener { pressProgress = it.animatedValue as Float; invalidate() }
+                start()
+            }
+        }
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        computeIconRect()
+        drawStateFill(canvas)
+
+        val bitmap = icon
+        if (bitmap != null) {
+            val s = 1f - (1f - Motion.PRESS_SCALE) * pressProgress
+            val save = canvas.save()
+            canvas.scale(s, s, iconRect.centerX(), iconRect.centerY())
+            iconPaint.colorFilter = if (pressProgress > 0f) {
+                PorterDuffColorFilter(
+                    Color.argb((Motion.PRESS_DARKEN * 255 * pressProgress).toInt(), 0, 0, 0), PorterDuff.Mode.SRC_ATOP,
+                )
+            } else null
+            canvas.drawBitmap(bitmap, null, iconRect, iconPaint)
+            canvas.restoreToCount(save)
+        }
+
+        if (showLabel && shownLabel.isNotEmpty()) {
+            val lineTop = iconRect.bottom + labelGap
+            val fm = labelPaint.fontMetrics
+            val baseline = lineTop + (labelLine - (fm.descent - fm.ascent)) / 2f - fm.ascent
+            val x = width / 2f
+            if (onWallpaper) {
+                // Two-layer shadow (DESIGN 2.6), drawn as Launcher3 does: the text twice, one shadow each.
+                if (darkText) {
+                    labelPaint.setShadowLayer(dp(4f), 0f, 0f, 0x80FFFFFF.toInt())
+                    canvas.drawText(shownLabel, 0, shownLabel.length, x, baseline, labelPaint)
+                } else {
+                    labelPaint.setShadowLayer(dp(4f), 0f, 0f, 0x59000000)
+                    canvas.drawText(shownLabel, 0, shownLabel.length, x, baseline, labelPaint)
+                    labelPaint.setShadowLayer(dp(2f), 0f, dp(1f), 0x73000000)
+                    canvas.drawText(shownLabel, 0, shownLabel.length, x, baseline, labelPaint)
+                }
+                labelPaint.clearShadowLayer()
+            } else {
+                canvas.drawText(shownLabel, 0, shownLabel.length, x, baseline, labelPaint)
+            }
+        }
+    }
+
+    private fun drawStateFill(canvas: Canvas) {
+        val focused = isFocused
+        val hovered = isHovered
+        if (!focused && !hovered) return
+        val inset = dp(2f)
+        cellRect.set(inset, inset, width - inset, height - inset)
+        val r = dp(Dimens.R_LG)
+        fillPaint.color = when {
+            !onWallpaper -> Palette.withAlpha(panelStateColor, if (focused) 0.12f else 0.08f)
+            darkText -> Palette.withAlpha(Color.BLACK, 0.10f)
+            else -> Palette.withAlpha(Color.WHITE, if (focused) 0.16f else 0.12f)
+        }
+        canvas.drawRoundRect(cellRect, r, r, fillPaint)
+        if (focused) {
+            val half = ringPaint.strokeWidth / 2f
+            cellRect.inset(half, half)
+            canvas.drawRoundRect(cellRect, r - half, r - half, ringPaint)
+        }
+    }
+}

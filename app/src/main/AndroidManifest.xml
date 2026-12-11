@@ -2,6 +2,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Default apps for the fresh layout, icon packs: a launcher must see every launchable package. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+
     <application
         android:name=".OneFormApp"
         android:allowBackup="false"
@@ -16,7 +24,7 @@
         <activity
             android:name=".home.HomeActivity"
             android:clearTaskOnLaunch="true"
-            android:configChanges="keyboard|keyboardHidden|mcc|mnc|navigation|orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|locale|layoutDirection|fontScale|colorMode"
+            android:configChanges="keyboard|keyboardHidden|mcc|mnc|navigation|orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|locale|layoutDirection|fontScale|colorMode|touchscreen"
             android:directBootAware="${directBootAware}"
             android:enableOnBackInvokedCallback="true"
             android:exported="true"
@@ -38,6 +46,7 @@
         <!-- Settings: OneForm's entry in app lists. Compose lives here, never on the home screen's start path. -->
         <activity
             android:name=".settings.SettingsActivity"
+            android:directBootAware="false"
             android:exported="true"
             android:label="@string/app_name"
             android:taskAffinity="dev.oneform.launcher.settings"
@@ -47,5 +56,24 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Boot milestones for the diagnostics log (PLAN 5.3 M5). -->
+        <receiver
+            android:name=".boot.BootReceiver"
+            android:directBootAware="${directBootAware}"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- No androidx.startup: its provider would inherit direct-boot awareness and run EmojiCompat, ProcessLifecycle
+             and ProfileInstaller on the main thread at every cold start, before the unlock too. None is needed on the
+             home screen; profile installation is triggered after the unlock instead (phase 12). -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            tools:node="remove" />
     </application>
 </manifest>

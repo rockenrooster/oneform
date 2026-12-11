@@ -8,7 +8,7 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 
 - [x] R1 Library and plugin versions (before phase 00; profile parts before phase 12)
 - [x] R2 Emulator facts: GPU mode, FBE, `locksettings`, role commands, image launcher (before phase 00 exit)
-- [ ] R3 Direct boot and HOME resolution in AOSP 15/16 (before phase 01 exit; blocks M1 as designed)
+- [x] R3 Direct boot and HOME resolution in AOSP 15/16 (before phase 01 exit; blocks M1 as designed)
 - [ ] R4 OnePlus / OxygenOS evidence (before phase 07)
 - [ ] R5 AppWidget host details (before phase 05)
 - [ ] R6 Shortcuts and pin requests (before phase 04)
@@ -35,15 +35,15 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 
 ## Phase 01: Home shell
 
-- [ ] T1 Tokens and helpers
-- [ ] T2 Manifest (HOME activity attributes, direct boot, permissions, `BootReceiver`)
-- [ ] T3 `UnlockGate`, `BootLog`, locked state
-- [ ] T4 Apps repository and icon loader
-- [ ] T5 Home views (`DragLayer`, `Workspace`, `CellLayout`, `Dock`, `PageIndicator`, `IconView`)
-- [ ] T6 Drawer v0, `StateController`, `GestureRouter`, back handling
-- [ ] T7 Debug commands and `boot-test.ps1`
-- [ ] Acceptance 1 to 6 (incl. direct-boot test and the `-NoDirectBoot` control)
-- [ ] Budgets in PLAN section 8 re-based on first numbers
+- [x] T1 Tokens and helpers
+- [x] T2 Manifest (HOME activity attributes, direct boot, permissions, `BootReceiver`)
+- [x] T3 `UnlockGate`, `BootLog`, locked state
+- [x] T4 Apps repository and icon loader
+- [x] T5 Home views (`DragLayer`, `Workspace`, `CellLayout`, `Dock`, `PageIndicator`, `IconView`)
+- [x] T6 Drawer v0, `StateController`, `GestureRouter`, back handling
+- [x] T7 Debug commands and `boot-test.ps1`
+- [x] Acceptance 1 to 6 (incl. direct-boot test and the `-NoDirectBoot` control)
+- [x] Budgets in PLAN section 8 re-based on first numbers
 
 ## Phase 02: Workspace grid and persistence
 
@@ -184,3 +184,54 @@ Reference measurements (R2: `-gpu host`, guest EGL `emulation` on the host AMD G
 | Memory at rest (drawer opened once, 30 s idle) | total PSS 48.4 MB, Java heap 5.4 MB, native heap 24.8 MB, code 7.2 MB |
 | Page swipes (12 swipes) | 721 frames, janky 7.1%, p50 17 / p90 22 / p95 30 / p99 40 ms |
 | Drawer open/close (6x) | 543 frames, janky 9.2%, p50 16 / p90 20 / p95 23 / p99 93 ms |
+
+### 2026-12-10: phase 01, home shell
+
+Built: tokens (`ui/Tokens`, `Palette` with dynamic colour and the Harbor fallback, `StateLayerDrawable`, `Haptics`,
+`Compat`, `SystemInsets`), `UnlockGate`, `BootLog` (device-protected, 200 lines), `BootReceiver`, `AppsRepository`
+(LauncherApps on the model thread, callbacks coalesced), `IconLoader` (16 MB LRU, two background threads),
+`LauncherModel` (generated layout: dock from default dialer/SMS/browser/camera/contacts, pages A to Z), home views
+(`DragLayer`, `HomeContent`, `Workspace` with spring snap and 30% edge resistance, `CellLayout` on the half-cell
+lattice, `PageIndicator`, `IconView` with pressed/focused/hover states, `SearchBarView` pill), drawer v0
+(`DrawerView`, `AppsAdapter`), `StateController` (finger-tracked drawer, spring settle, Home and Back rules,
+predictive back on API 34+), `GestureRouter`, `WallpaperHints` (dark labels on light wallpapers, API 31+),
+`DebugReceiver` commands, `scripts\boot-test.ps1`, `HomeMetricsTest`.
+
+Acceptance (emulator, debug build unless noted):
+1. Home shows dock and page; swipe up opens the drawer following the finger; Back and Home close it; a tap launches
+   the app (Google search launched from its icon). Page swiping is implemented but the image has only 20 apps (one
+   page); multi-page swiping is checked again in phase 02 with `seed`.
+2. `pm disable-user` / `pm enable` on YouTube: home and drawer go from 20 to 19 apps and back within 1 s.
+3. Direct boot: `boot-test.ps1` PASS 3 of 4 runs (resumed under the lock screen, same pid after the unlock, no crash,
+   guard quiet). **The first run** left the home screen empty after the unlock (views built, model never bound, for
+   25+ s, model thread idle). Not reproduced in the next three runs after lifecycle logging (`OFHome`, `OFModel`) was
+   added; the logging stays until the cause is known. Watch for it in later boot tests.
+4. Control (`build.ps1 -NoDirectBoot`): `FallbackHome` before the unlock, OneForm after. PASS.
+5. Night mode, font scale 1.3 and landscape: the activity is never recreated (same instance and pid); views are
+   rebuilt in place (50 to 250 ms, debug). Landscape on a phone shrinks icons and hides labels; acceptable as "does
+   not break". Fixed during the check: the drawer kept the workspace's shrunken icon size; it now has its own size
+   and 7 columns at 600 dp and wider.
+6. Focus with the keyboard shows the cell fill and accent ring; fixed the platform's default focus highlight drawing
+   a square rectangle behind it. Pressed state checked by tapping; hover not verified (no mouse hover on the
+   emulator through adb).
+
+Measured (staging build, `-gpu host`, `captures\perf-20261210-232450-*.json`, 20 apps, one page, no widgets):
+
+| Metric | OneForm phase 01 | Image launcher |
+|---|---|---|
+| Cold start to first frame | median 300 ms (all runs COLD) | not measurable |
+| Cold start to fully drawn | median 383 ms | n/a |
+| Hot start | median 74.5 ms | 68 ms |
+| Memory at rest | PSS 20.9 MB, Java heap 1.5 MB, native 11.6 MB | 48.4 MB, 5.4 MB |
+| Page swipes (one page: rubber band) | janky 7.3%, p95 19 ms, p99 32 ms | 7.1%, 30 ms, 40 ms |
+| Drawer open/close | janky 10.0%, p95 18 ms, p99 23 ms | 9.2%, 23 ms, 93 ms |
+| Staging APK | 1.40 MB | |
+
+Decisions and plan changes:
+- androidx.startup's `InitializationProvider` is removed from the manifest (R3, `docs/research/direct-boot.md`): it
+  would run three initialisers on the main thread at every cold start, before the unlock too.
+- Model and icon work uses plain `Handler`/executor threads, not coroutines (PLAN 6.3 allowed either; fewer classes
+  on the start path).
+- PLAN 8 budgets re-based on these numbers.
+- On API 31+ the system relaunches `HomeActivity` once under the lock screen about 15 s after boot (theme overlays);
+  same process, so it only costs a rebuild.

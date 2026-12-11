@@ -393,10 +393,10 @@ memory and frame numbers are valid references; OneForm's cold start is compared 
 
 | Metric | Budget | How it is measured (`scripts\perf.ps1`) |
 |---|---|---|
-| Cold start to first frame | at most 50% of the reference launcher, provisional 300 ms | `-Start cold`: 10 x (`am force-stop`, `am start -W -a MAIN -c HOME`), median `TotalTime` |
-| Cold start to complete first page | provisional 450 ms | `reportFullyDrawn` time from `logcat` (`Fully drawn`) in the same runs |
-| Return home (process alive) | provisional 80 ms | `-Start hot`: open Settings app, `am start -W` HOME, median |
-| Memory at rest, 3 pages, 2 widgets, drawer opened once | total PSS at most 50% of the reference, provisional 70 MB; Java heap 16 MB | `-Mem`: `dumpsys meminfo <pkg>` after 30 s idle, 3 samples |
+| Cold start to first frame | 350 ms (re-based at phase 01: 300 ms; the reference cannot be measured cold) | `-Start cold`: 10 x (`am force-stop`, `am start -W -a MAIN -c HOME`), median `TotalTime` |
+| Cold start to complete first page | 450 ms (phase 01: 383 ms) | `reportFullyDrawn` time from `logcat` (`Fully drawn`) in the same runs |
+| Return home (process alive) | 80 ms (phase 01: 74.5 ms; reference 68 ms) | `-Start hot`: open Settings app, `am start -W` HOME, median |
+| Memory at rest, 3 pages, 2 widgets, drawer opened once | total PSS at most 50% of the reference (reference 48.4 MB: **24 MB**) without widgets, 35 MB with 2 widgets; Java heap 16 MB (phase 01, 1 page, no widgets: 20.9 MB, Java heap 1.5 MB) | `-Mem`: `dumpsys meminfo <pkg>` after 30 s idle, 3 samples |
 | Memory after opening and closing Settings | at most +10 MB after 30 s | same |
 | Scroll and transition smoothness | janky-frame share and 95th percentile frame time not worse than the previous phase; no frame over 32 ms in drawer open/close, page swipe, folder open | `-Frames <scenario>`: `dumpsys gfxinfo <pkg> reset`, scripted `input swipe`, `dumpsys gfxinfo <pkg> framestats`, percentiles |
 | Drawer fling | 95% of bound cells show their icon, not the placeholder | debug counter in `DebugReceiver dump` |

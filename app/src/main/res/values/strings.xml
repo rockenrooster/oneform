@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">OneForm</string>
+    <string name="search_apps">Search apps</string>
+    <string name="app_not_available">This app isn\'t available</string>
 </resources>

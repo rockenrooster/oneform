@@ -1,0 +1,94 @@
+package dev.oneform.launcher.ui
+
+import android.view.animation.PathInterpolator
+
+/** Sizes in dp from DESIGN 2.2 and 2.3. Convert with [dp]. */
+object Dimens {
+    // Workspace and bottom stack (DESIGN 2.3, mockup .ws/.pi/.dock/.pill)
+    const val WORKSPACE_SIDE = 8f
+    const val WORKSPACE_TOP_GAP = 8f
+    const val BOTTOM_GAP = 8f
+    const val SEARCH_PILL_H = 48f
+    const val SEARCH_PILL_SIDE = 16f
+    const val DOCK_H = 76f
+    const val INDICATOR_H = 24f
+
+    // Icons and labels
+    const val ICON = 54f
+    const val ICON_LABEL_GAP = 6f
+    const val LABEL_LINE = 16f
+    const val LABEL_SIDE = 4f            // label width = cell - 8
+    const val ICON_CORNER_FRACTION = 17f / 54f
+
+    // Page indicator
+    const val DOT = 6f
+    const val DOT_GAP = 6f
+    const val DOT_ACTIVE_W = 16f
+
+    // Radii
+    const val R_SM = 8f
+    const val R_MD = 12f
+    const val R_LG = 20f
+    const val R_XL = 28f
+
+    // Drawer (DESIGN 8, mockup .field/.dw)
+    const val DRAWER_FIELD_H = 48f
+    const val DRAWER_FIELD_SIDE = 16f
+    const val DRAWER_GRID_GAP = 8f
+    const val DRAWER_SIDE = 8f
+    const val DRAWER_RAIL = 20f
+    const val DRAWER_ROW_H = 92f
+    const val DRAWER_COLUMNS = 5
+
+    // States (DESIGN 2.7)
+    const val RING = 2f
+    const val RING_GAP = 2f
+    const val TOUCH_SLOP = 8f
+    const val MIN_TOUCH = 48f
+}
+
+/** Text sizes in sp (DESIGN 2.1). */
+object TypeScale {
+    const val LABEL_ICON = 12f
+    const val LABEL_SMALL = 11f
+    const val BODY = 14f
+    const val TITLE = 16f
+    const val HEADLINE = 22f
+    const val DISPLAY = 32f
+    /** Icon labels follow the font scale up to 130%, then stop growing (DESIGN 10). */
+    const val LABEL_MAX_FONT_SCALE = 1.3f
+}
+
+/** Easings, springs and durations (DESIGN 4). */
+object Motion {
+    val EASE_OUT = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
+    val EASE_IN = PathInterpolator(0.3f, 0f, 0.8f, 0.15f)
+    val EASE_STD = PathInterpolator(0.2f, 0f, 0f, 1f)
+
+    const val SETTLE_STIFFNESS = 380f
+    const val SETTLE_DAMPING = 0.9f
+    const val DROP_STIFFNESS = 600f
+    const val DROP_DAMPING = 0.7f
+
+    const val PRESS_IN_MS = 80L
+    const val PRESS_OUT_MS = 150L
+    const val PRESS_SCALE = 0.92f
+    const val PRESS_DARKEN = 0.18f
+
+    const val DRAWER_OPEN_MS = 300L
+    const val DRAWER_CLOSE_MS = 220L
+    /** Drawer drag: progress = distance / (this fraction of the screen height). */
+    const val DRAWER_DRAG_FRACTION = 0.6f
+    const val DRAWER_COMMIT_PROGRESS = 0.4f
+    const val DRAWER_FLING_DP_S = 800f
+    const val DRAWER_RISE_FRACTION = 0.3f
+    const val DRAWER_FADE_IN_END = 0.3f
+    const val WORKSPACE_FADE_OUT_END = 0.6f
+    const val WORKSPACE_MIN_SCALE = 0.94f
+
+    const val PAGE_FLING_DP_S = 500f
+    const val PAGE_OVERSCROLL_RESISTANCE = 0.3f
+
+    /** Reduced motion: cross-fades only, at most this long (DESIGN 4). */
+    const val REDUCED_MS = 100L
+}

@@ -1,6 +1,40 @@
 package dev.oneform.launcher
 
 import android.content.Context
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Process
+import dev.oneform.launcher.boot.BootLog
+import dev.oneform.launcher.home.HomeActivity
+import dev.oneform.launcher.icons.IconLoader
+import dev.oneform.launcher.model.AppsRepository
+import dev.oneform.launcher.model.LauncherModel
+import java.lang.ref.WeakReference
 
-/** Manual wiring: one instance per process, every member `lazy` so nothing is built before it is used. */
-class AppGraph(val app: Context)
+/**
+ * Manual wiring: one instance per process, every member `lazy` so nothing is built before it is used. Members that
+ * touch credential-encrypted storage, `LauncherApps` or widgets are only reached after [unlockGate] opens.
+ */
+class AppGraph(val app: Context) {
+    val bootLog by lazy { BootLog(app) }
+    val unlockGate by lazy { UnlockGate(app, bootLog) }
+
+    /** The single writer thread (PLAN 6.3). */
+    val modelHandler: Handler by lazy {
+        val thread = HandlerThread("of-model", Process.THREAD_PRIORITY_DEFAULT)
+        thread.start()
+        Handler(thread.looper)
+    }
+
+    val iconLoader by lazy { IconLoader(app) }
+
+    val appsRepository by lazy {
+        unlockGate.assertUnlocked("LauncherApps")
+        AppsRepository(app, modelHandler)
+    }
+
+    val model by lazy { LauncherModel(app, modelHandler, appsRepository, iconLoader) }
+
+    /** The live home activity, for the debug receiver. */
+    @Volatile var home: WeakReference<HomeActivity>? = null
+}
