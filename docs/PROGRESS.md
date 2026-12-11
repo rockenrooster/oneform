@@ -146,7 +146,6 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 - [ ] Answer PLAN section 11. Settled 2026-12-11: repo and licence (public `rockenrooster/oneform`, Apache-2.0, by the
       owner's "open-source" and "push and release"), distribution (GitHub releases with the in-app updater). Defaults
       in use for the rest: no API 36 image, no Nova import, auto-placement off, no double-tap lock.
-- [ ] Back up the release key: `keys\oneform-release.keystore` and its password (`scripts\release-key.ps1 -ShowPassword`)
 - [ ] Phone: on Android 13+ a browser-downloaded install needs "Allow restricted settings" in App info before
       notification access (the Badges page explains the steps)
 - [ ] Run PLAN section 5.5 on the OnePlus 12R with a control launcher

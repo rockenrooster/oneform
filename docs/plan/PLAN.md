@@ -453,7 +453,7 @@ schedule; tablet and foldable layouts beyond "does not break"; F-Droid or Play l
 5. **Distribution**: answered 2026-12-11: GitHub releases with an in-app updater (docs/RELEASE_PIPELINE.md).
 6. **Auto-placement default**: on for user-initiated installs (assumed), or off?
 7. **Double-tap to lock** needs an accessibility service: wanted in v1.0 or left out (assumed left out)?
-8. **Release key**: generated once into `keys\` on 2026-12-11 for the first test release (`scripts\release-key.ps1`); the owner must back it up.
+8. **Release key**: generated once into `keys\` on 2026-12-11 for the first test release (`scripts\release-key.ps1`); covered by the owner's own backup scheme.
 
 ## 12. Research assigned to the implementer
 
