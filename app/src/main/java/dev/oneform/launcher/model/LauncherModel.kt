@@ -13,6 +13,8 @@ import dev.oneform.launcher.data.IconDb
 import dev.oneform.launcher.data.ItemDao
 import dev.oneform.launcher.data.ItemRow
 import dev.oneform.launcher.data.LauncherDb
+import dev.oneform.launcher.data.OverrideDao
+import dev.oneform.launcher.core.folder.FolderRules
 import dev.oneform.launcher.data.Prefs
 import dev.oneform.launcher.data.Settings
 import dev.oneform.launcher.data.UserSerials
@@ -35,6 +37,7 @@ class LauncherModel(
     private val icons: IconLoader,
     private val serials: UserSerials,
     private val repo: () -> AppsRepository,
+    private val shortcuts: () -> ShortcutRepository,
 ) {
     /** Main-thread callbacks. */
     interface Callbacks {
@@ -51,6 +54,8 @@ class LauncherModel(
     private lateinit var prefs: Prefs
     private lateinit var itemDao: ItemDao
     private lateinit var iconDb: IconDb
+    private lateinit var overrideDao: OverrideDao
+    private var labelOverrides: Map<Pair<String, Long>, String> = emptyMap()
     private var settings = Settings()
     private val items = ArrayList<ItemInfo>()
     private var pageCount = 1
@@ -91,13 +96,15 @@ class LauncherModel(
         Trace.endSection()
         val db = LauncherDb(context)
         itemDao = ItemDao(db)
+        overrideDao = OverrideDao(db)
+        labelOverrides = overrideDao.loadAll().mapNotNull { (k, o) -> o.label?.let { k to it } }.toMap()
         iconDb = IconDb(context)
         icons.iconDb = iconDb
         icons.sizePx = iconSizePx(settings)
         post { it.bindSettings(settings) }
 
         if (!prefs.layoutInitialized) {
-            apps = repo().loadAll()
+            apps = loadApps()
             createFreshLayout()
         }
 
@@ -112,7 +119,7 @@ class LauncherModel(
         val found = icons.preload(firstKeys, hardware = false)
         if (found.size < firstKeys.size) {
             // Cold icon cache (first run, size change): render what the first page needs now.
-            if (apps.isEmpty()) apps = repo().loadAll()
+            if (apps.isEmpty()) apps = loadApps()
             val byKey = apps.associateBy { it.key }
             for (k in firstKeys) if (k !in found) byKey[k]?.let { runCatching { icons.loadSync(it) } }
         }
@@ -126,12 +133,23 @@ class LauncherModel(
         post { it.bindLayout(all, complete = true) }
 
         Trace.beginSection("of.loadApps")
-        if (apps.isEmpty()) apps = repo().loadAll()
+        if (apps.isEmpty()) apps = loadApps()
         Trace.endSection()
         Log.d(TAG, "loadApps: ${apps.size} apps")
         reconcile()
         loaded = true
-        repo().listen { scheduleRefresh() }
+        repo().listen({ scheduleRefresh() }, { pkg, user -> handler.post { refreshShortcuts(pkg, user) } })
+    }
+
+    /** Apps from `LauncherApps` with the user's label overrides applied (phase 04 "Edit"). */
+    private fun loadApps(): List<AppEntry> {
+        val list = repo().loadAll()
+        if (labelOverrides.isEmpty()) return list
+        val collator = java.text.Collator.getInstance()
+        return list.map { e ->
+            labelOverrides[e.key.component.flattenToString() to serials.serial(e.key.user)]
+                ?.let { AppEntry(e.key, it, e.info) } ?: e
+        }.sortedWith { a, b -> collator.compare(a.label, b.label) }
     }
 
     private fun rebind() {
@@ -147,7 +165,7 @@ class LauncherModel(
     }
 
     private fun updatePageCount() {
-        val maxPage = items.filter { !it.inDock }.maxOfOrNull { it.page } ?: 0
+        val maxPage = items.filter { it.container == ItemInfo.CONTAINER_WORKSPACE }.maxOfOrNull { it.page } ?: 0
         pageCount = maxOf(1, maxPage + 1, settings.defaultPage + 1)
     }
 
@@ -156,9 +174,24 @@ class LauncherModel(
             val cn = row.component?.let { ComponentName.unflattenFromString(it) }
             val user = serials.user(row.user)
             if (cn == null || user == null) null
-            else AppItem(row.id, row.container, row.page, row.x, row.y, row.w, row.h, ComponentKey(cn, user), row.title ?: cn.packageName)
+            else AppItem(row.id, row.container, row.page, row.x, row.y, row.w, row.h, ComponentKey(cn, user), row.title ?: cn.packageName, row.rank)
         }
-        else -> null   // shortcuts, folders, widgets: later phases
+        ItemRow.TYPE_SHORTCUT -> {
+            val user = serials.user(row.user)
+            val pkg = row.packageName
+            val sid = row.shortcutId
+            if (user == null || pkg == null || sid == null) null
+            else ShortcutItem(row.id, row.container, row.page, row.x, row.y, row.w, row.h, pkg, sid, user,
+                row.title ?: "", row.icon?.let { IconDb.decode(it) }, row.rank)
+        }
+        ItemRow.TYPE_FOLDER -> FolderItem(row.id, row.container, row.page, row.x, row.y, row.w, row.h, row.title ?: "")
+        else -> null   // widgets: phase 05
+    }
+
+    private fun ItemInfo.ranked(r: Int): ItemInfo = when (this) {
+        is AppItem -> copy(rank = r)
+        is ShortcutItem -> copy(rank = r)
+        else -> this
     }
 
     private fun appRow(key: ComponentKey, title: String, container: Int, page: Int, x: Int, y: Int) = ItemRow(
@@ -201,6 +234,15 @@ class LauncherModel(
         if (gone.isNotEmpty()) {
             itemDao.delete(gone.map { it.id })
             items.removeAll(gone.toSet())
+            normalizeFolders()
+            layoutChanged = true
+        }
+        // Shortcuts of uninstalled packages go too.
+        val goneShortcuts = items.filter { it is ShortcutItem && it.packageName !in installed }
+        if (goneShortcuts.isNotEmpty()) {
+            itemDao.delete(goneShortcuts.map { it.id })
+            items.removeAll(goneShortcuts.toSet())
+            normalizeFolders()
             layoutChanged = true
         }
         for (i in items.indices) {
@@ -235,8 +277,52 @@ class LauncherModel(
         if (iconsChanged) post { it.iconsUpdated() }
     }
 
-    private fun visibleLayout(): HomeLayout =
-        HomeLayout(pageCount, items.filter { it !is AppItem || launchable.isEmpty() || it.key in launchable })
+    private fun visible(it: ItemInfo) = it !is AppItem || launchable.isEmpty() || it.key in launchable
+
+    /** Top-level items with each folder's children (visible ones, by rank) attached. */
+    private fun visibleLayout(): HomeLayout {
+        val children = items.filter { it.inFolder && visible(it) }.groupBy { it.container }
+        val top = items.filter { !it.inFolder && visible(it) }.map { item ->
+            if (item is FolderItem) item.copy(children = children[item.id.toInt()].orEmpty().sortedBy { it.rank }) else item
+        }
+        return HomeLayout(pageCount, top)
+    }
+
+    /**
+     * Folder housekeeping after any edit (DESIGN 6): an empty folder is deleted, a folder left with one item becomes
+     * that item in the folder's place, ranks stay dense, children of a deleted folder are deleted.
+     */
+    private fun normalizeFolders() {
+        val folderIds = items.filterIsInstance<FolderItem>().map { it.id.toInt() }.toSet()
+        val orphans = items.filter { it.inFolder && it.container !in folderIds }
+        if (orphans.isNotEmpty()) {
+            itemDao.delete(orphans.map { it.id })
+            items.removeAll(orphans.toSet())
+        }
+        for (folder in items.filterIsInstance<FolderItem>()) {
+            val kids = items.filter { it.container == folder.id.toInt() }.sortedBy { it.rank }
+            when (FolderRules.outcome(kids.size)) {
+                FolderRules.Outcome.DELETE -> {
+                    itemDao.delete(listOf(folder.id))
+                    items.remove(folder)
+                }
+                FolderRules.Outcome.DISSOLVE -> {
+                    val kid = kids[0]
+                    itemDao.updatePosition(kid.id, folder.container, folder.page, folder.x, folder.y, 2, 2, 0)
+                    items[items.indexOf(kid)] = kid.moved(folder.container, folder.page, folder.x, folder.y, 2, 2).ranked(0)
+                    itemDao.delete(listOf(folder.id))
+                    items.remove(folder)
+                }
+                FolderRules.Outcome.KEEP -> kids.forEachIndexed { r, kid ->
+                    if (kid.rank != r) {
+                        itemDao.updatePosition(kid.id, kid.container, 0, 0, 0, kid.w, kid.h, r)
+                        items[items.indexOf(kid)] = kid.ranked(r)
+                    }
+                }
+            }
+        }
+        updatePageCount()
+    }
 
     private fun scheduleRefresh() {
         // Coalesce bursts of package events (an update sends several).
@@ -245,7 +331,7 @@ class LauncherModel(
     }
 
     private fun refreshApps() {
-        apps = repo().loadAll()
+        apps = loadApps()
         reconcile()
     }
 
@@ -284,7 +370,7 @@ class LauncherModel(
     }
 
     private fun migrateGrid(next: Settings) {
-        val workspace = items.filter { !it.inDock }
+        val workspace = items.filter { it.container == ItemInfo.CONTAINER_WORKSPACE }
         val result = GridMigration.resize(
             workspace.map { GridMigration.Item(it.id, it.page, it.rect) },
             next.cols * 2, next.rows * 2, pageCount, next.step,
@@ -329,10 +415,10 @@ class LauncherModel(
                 if (i < 0) continue
                 val old = items[i]
                 itemDao.updatePosition(m.id, m.container, m.page, m.x, m.y, old.w, old.h, 0)
-                items[i] = old.moved(m.container, m.page, m.x, m.y)
+                items[i] = old.moved(m.container, m.page, m.x, m.y).ranked(0)
             }
         }
-        updatePageCount()
+        normalizeFolders()
         post { it.bindLayout(visibleLayout(), complete = true) }
     }
 
@@ -355,9 +441,12 @@ class LauncherModel(
     fun removeItem(id: Long, onUndoable: (Long) -> Unit) = handler.post {
         if (!loaded) return@post
         val token = snapshot()
-        itemDao.delete(listOf(id))
-        items.removeAll { it.id == id }
-        updatePageCount()
+        val removed = items.firstOrNull { it.id == id }
+        val doomed = listOf(id) + items.filter { it.container == id.toInt() }.map { it.id }   // a folder's children
+        itemDao.delete(doomed)
+        items.removeAll { it.id in doomed }
+        normalizeFolders()
+        (removed as? ShortcutItem)?.let { updatePins(it.packageName, it.user) }
         post { it.bindLayout(visibleLayout(), complete = true) }
         main.post { onUndoable(token) }
     }
@@ -367,14 +456,14 @@ class LauncherModel(
         if (!loaded) return@post
         val token = snapshot()
         itemDao.inTransaction {
-            val doomed = items.filter { !it.inDock && it.page == page }.map { it.id }
+            val doomed = items.filter { it.container == ItemInfo.CONTAINER_WORKSPACE && it.page == page }.map { it.id }
             itemDao.delete(doomed)
-            for (it in items) if (!it.inDock && it.page > page) {
+            for (it in items) if (it.container == ItemInfo.CONTAINER_WORKSPACE && it.page > page) {
                 itemDao.updatePosition(it.id, it.container, it.page - 1, it.x, it.y, it.w, it.h, 0)
             }
         }
         // The default page keeps pointing at the same page, or the one that took the deleted page's place.
-        val lastPage = (items.filter { !it.inDock && it.page != page }.maxOfOrNull { if (it.page > page) it.page - 1 else it.page } ?: 0)
+        val lastPage = (items.filter { it.container == ItemInfo.CONTAINER_WORKSPACE && it.page != page }.maxOfOrNull { if (it.page > page) it.page - 1 else it.page } ?: 0)
         val newDefault = (if (settings.defaultPage > page) settings.defaultPage - 1 else settings.defaultPage)
             .coerceIn(0, lastPage)
         if (newDefault != settings.defaultPage) {
@@ -385,6 +474,7 @@ class LauncherModel(
             post { it.bindSettings(next) }
         }
         loadItems()
+        normalizeFolders()
         post { it.bindLayout(visibleLayout(), complete = true) }
         main.post { onUndoable(token) }
     }
@@ -427,6 +517,203 @@ class LauncherModel(
         post { it.iconsUpdated() }
     }
 
+    // ---- folders and shortcuts (phase 04) -----------------------------------------------------------------------
+
+    /** What a drag drops into a folder: an existing item, a new app from the drawer or a new shortcut. */
+    sealed class Incoming {
+        data class Existing(val id: Long) : Incoming()
+        data class App(val key: ComponentKey, val title: String) : Incoming()
+        data class Shortcut(val info: android.content.pm.ShortcutInfo) : Incoming()
+    }
+
+    /** Drop on an item's centre (DESIGN 6): creates a folder there, or adds to the folder that is there. */
+    fun folderDrop(targetId: Long, incoming: Incoming) = handler.post {
+        if (!loaded) return@post
+        val target = items.firstOrNull { it.id == targetId } ?: return@post
+        itemDao.inTransaction {
+            val folderId: Long
+            val nextRank: Int
+            if (target is FolderItem) {
+                folderId = target.id
+                nextRank = items.count { it.container == target.id.toInt() }
+            } else {
+                folderId = itemDao.insert(ItemRow(
+                    type = ItemRow.TYPE_FOLDER, container = target.container, page = target.page,
+                    x = target.x, y = target.y, title = suggestedName(target, incoming),
+                ))
+                itemDao.updatePosition(target.id, folderId.toInt(), 0, 0, 0, 2, 2, 0)
+                nextRank = 1
+            }
+            insertIncoming(incoming, folderId.toInt(), 0, 0, 0, nextRank)
+        }
+        loadItems()
+        normalizeFolders()
+        post { it.bindLayout(visibleLayout(), complete = true) }
+    }
+
+    /** Moves [incoming] to [toRank] inside [folderId] (reorder, or a drop from outside). */
+    fun folderReorder(folderId: Long, incoming: Incoming, toRank: Int) = handler.post {
+        if (!loaded) return@post
+        val fid = folderId.toInt()
+        val order = items.filter { it.container == fid }.sortedBy { it.rank }.map { it.id }
+        val movingId = when (incoming) {
+            is Incoming.Existing -> incoming.id
+            else -> itemDao.inTransaction { insertIncoming(incoming, fid, 0, 0, 0, order.size) }
+        }
+        val ranked = dev.oneform.launcher.core.folder.FolderRules.reorder(order, movingId, toRank)
+        itemDao.inTransaction {
+            ranked.forEachIndexed { r, id -> itemDao.updatePosition(id, fid, 0, 0, 0, 2, 2, r) }
+        }
+        loadItems()
+        normalizeFolders()
+        post { it.bindLayout(visibleLayout(), complete = true) }
+    }
+
+    fun renameFolder(folderId: Long, title: String) = handler.post {
+        val f = items.firstOrNull { it.id == folderId } as? FolderItem ?: return@post
+        if (f.title == title) return@post
+        itemDao.updateTitle(folderId, title)
+        items[items.indexOf(f)] = f.copy(title = title)
+        post { it.bindLayout(visibleLayout(), complete = true) }
+    }
+
+    /** Adds a shortcut dropped on the home screen or in the dock, with the moves its drop caused. */
+    fun addShortcut(info: android.content.pm.ShortcutInfo, container: Int, page: Int, x: Int, y: Int, displaced: List<ItemMove>) =
+        handler.post {
+            if (!loaded) return@post
+            itemDao.inTransaction {
+                for (m in displaced) {
+                    val old = items.firstOrNull { it.id == m.id } ?: continue
+                    itemDao.updatePosition(m.id, m.container, m.page, m.x, m.y, old.w, old.h, 0)
+                }
+                insertIncoming(Incoming.Shortcut(info), container, page, x, y, 0)
+            }
+            loadItems()
+            post { it.bindLayout(visibleLayout(), complete = true) }
+        }
+
+    /** A pin request (`requestPinShortcut`): first free cell from the page after the default page. */
+    fun addPinnedShortcut(info: android.content.pm.ShortcutInfo, onPlaced: (Boolean) -> Unit) = handler.post {
+        if (!loaded) load()   // the request can start the process without the home screen
+        val pages = (0 until pageCount).map { p ->
+            dev.oneform.launcher.core.grid.Occupancy.of(settings.cols * 2, settings.rows * 2,
+                items.filter { it.container == ItemInfo.CONTAINER_WORKSPACE && it.page == p }.map { it.rect })
+        }
+        val place = dev.oneform.launcher.core.grid.AutoPlacer.place(pages, 2, 2, settings.defaultPage + 1)
+        itemDao.inTransaction { insertIncoming(Incoming.Shortcut(info), ItemInfo.CONTAINER_WORKSPACE, place.page, place.rect.x, place.rect.y, 0) }
+        loadItems()
+        post { it.bindLayout(visibleLayout(), complete = true) }
+        main.post { onPlaced(true) }
+    }
+
+    /** Inserts [incoming] (an existing item is moved instead); returns its id. Inside a transaction. */
+    private fun insertIncoming(incoming: Incoming, container: Int, page: Int, x: Int, y: Int, rank: Int): Long =
+        when (incoming) {
+            is Incoming.Existing -> {
+                val old = items.first { it.id == incoming.id }
+                itemDao.updatePosition(incoming.id, container, page, x, y, old.w, old.h, rank)
+                incoming.id
+            }
+            is Incoming.App -> itemDao.insert(appRow(incoming.key, incoming.title, container, page, x, y).copy(rank = rank))
+            is Incoming.Shortcut -> {
+                val info = incoming.info
+                val icon = shortcuts().icon(info, icons.sizePx.coerceAtLeast(1))
+                val id = itemDao.insert(ItemRow(
+                    type = ItemRow.TYPE_SHORTCUT, container = container, page = page, x = x, y = y, rank = rank,
+                    user = serials.serial(info.userHandle), packageName = info.`package`, shortcutId = info.id,
+                    title = (info.shortLabel ?: info.longLabel ?: "").toString(), icon = icon?.let { IconDb.encode(it) },
+                ))
+                // The pinned set must list every shortcut of the package still on the home screen.
+                val ids = items.filter { it is ShortcutItem && it.packageName == info.`package` && it.user == info.userHandle }
+                    .map { (it as ShortcutItem).shortcutId } + info.id
+                shortcuts().pin(info.`package`, ids.distinct(), info.userHandle)
+                id
+            }
+        }
+
+    private fun updatePins(packageName: String, user: android.os.UserHandle) {
+        val ids = items.filter { it is ShortcutItem && it.packageName == packageName && it.user == user }
+            .map { (it as ShortcutItem).shortcutId }.distinct()
+        shortcuts().pin(packageName, ids, user)
+    }
+
+    /** `onShortcutsChanged`: new labels and icons; shortcuts that were removed or disabled leave the home screen. */
+    private fun refreshShortcuts(packageName: String, user: android.os.UserHandle) {
+        if (!loaded) return
+        val ours = items.filter { it is ShortcutItem && it.packageName == packageName && it.user == user }.map { it as ShortcutItem }
+        if (ours.isEmpty()) return
+        val current = shortcuts().find(packageName, ours.map { it.shortcutId }, user).associateBy { it.id }
+        val doomed = ours.filter { current[it.shortcutId]?.isEnabled != true }
+        var changed = doomed.isNotEmpty()
+        itemDao.delete(doomed.map { it.id })
+        items.removeAll(doomed.toSet())
+        for (s in ours - doomed.toSet()) {
+            val label = current[s.shortcutId]?.shortLabel?.toString() ?: continue
+            if (label != s.title) {
+                itemDao.updateTitle(s.id, label)
+                items[items.indexOf(s)] = s.copy(title = label)
+                changed = true
+            }
+        }
+        if (changed) {
+            normalizeFolders()
+            post { it.bindLayout(visibleLayout(), complete = true) }
+        }
+    }
+
+    private fun suggestedName(target: ItemInfo, incoming: Incoming): String {
+        val pm = context.packageManager
+        fun category(pkg: String?) = pkg?.let { runCatching { pm.getApplicationInfo(it, 0).category }.getOrNull() } ?: -1
+        val a = category((target as? AppItem)?.key?.packageName)
+        val b = category(when (incoming) {
+            is Incoming.Existing -> (items.firstOrNull { it.id == incoming.id } as? AppItem)?.key?.packageName
+            is Incoming.App -> incoming.key.packageName
+            is Incoming.Shortcut -> null
+        })
+        val shared = dev.oneform.launcher.core.folder.FolderRules.sharedCategory(listOf(a, b)) ?: return ""
+        val res = when (shared) {
+            0 -> dev.oneform.launcher.R.string.folder_games
+            1 -> dev.oneform.launcher.R.string.folder_audio
+            2 -> dev.oneform.launcher.R.string.folder_video
+            3 -> dev.oneform.launcher.R.string.folder_photos
+            4 -> dev.oneform.launcher.R.string.folder_social
+            5 -> dev.oneform.launcher.R.string.folder_news
+            6 -> dev.oneform.launcher.R.string.folder_maps
+            7 -> dev.oneform.launcher.R.string.folder_productivity
+            else -> return ""
+        }
+        return context.getString(res)
+    }
+
+    /** Edit (long-press menu): an app's label override, or a shortcut's own title. */
+    fun setLabel(item: ItemInfo, label: String) = handler.post {
+        when (item) {
+            is AppItem -> {
+                val comp = item.key.component.flattenToString()
+                val serial = serials.serial(item.key.user)
+                if (label.isBlank()) overrideDao.delete(comp, serial)
+                else overrideDao.put(comp, serial, OverrideDao.Override(label.trim(), null, false))
+                labelOverrides = overrideDao.loadAll().mapNotNull { (k, o) -> o.label?.let { k to it } }.toMap()
+                refreshApps()
+            }
+            is ShortcutItem -> {
+                itemDao.updateTitle(item.id, label.trim())
+                loadItems()
+                post { it.bindLayout(visibleLayout(), complete = true) }
+            }
+            else -> Unit
+        }
+    }
+
+    /** Shortcuts for the long-press menu, with icons; [onResult] runs on the main thread. */
+    fun loadMenuShortcuts(key: ComponentKey, onResult: (List<Pair<android.content.pm.ShortcutInfo, android.graphics.Bitmap?>>) -> Unit) =
+        handler.post {
+            val list = shortcuts().forActivity(key.component, key.user)
+            val size = icons.sizePx.coerceAtLeast(1)
+            val withIcons = list.map { it to shortcuts().icon(it, size) }
+            main.post { onResult(withIcons) }
+        }
+
     // ---- debug commands (scripts\device.ps1) -------------------------------------------------------------------
 
     /** Replaces the workspace with [pages] pages of apps (repeating), for tests and performance runs. */
@@ -436,7 +723,7 @@ class LauncherModel(
         val docked = items.filter { it.inDock }.mapNotNull { (it as? AppItem)?.key }.toSet()
         val pool = apps.filter { it.key !in docked }.ifEmpty { apps }
         itemDao.inTransaction {
-            itemDao.delete(items.filter { !it.inDock }.map { it.id })
+            itemDao.delete(items.filter { !it.inDock }.map { it.id })   // workspace items and folder children
             var n = 0
             for (p in 0 until pages) for (c in 0 until perPage) {
                 val e = pool[n++ % pool.size]
@@ -451,6 +738,23 @@ class LauncherModel(
     fun debugPlace(packageName: String, page: Int, x: Int, y: Int) = handler.post {
         val e = apps.firstOrNull { it.packageName == packageName } ?: return@post
         itemDao.insert(appRow(e.key, e.label, ItemInfo.CONTAINER_WORKSPACE, page, x, y))
+        loadItems()
+        post { it.bindLayout(visibleLayout(), complete = true) }
+    }
+
+    /** A folder of [n] apps at the first free cell of page 0 (paging test). */
+    fun debugFolder(n: Int) = handler.post {
+        if (!loaded || apps.isEmpty()) return@post
+        val occ = dev.oneform.launcher.core.grid.Occupancy.of(settings.cols * 2, settings.rows * 2,
+            items.filter { it.container == ItemInfo.CONTAINER_WORKSPACE && it.page == 0 }.map { it.rect })
+        val r = occ.firstFree(2, 2) ?: return@post
+        itemDao.inTransaction {
+            val fid = itemDao.insert(ItemRow(type = ItemRow.TYPE_FOLDER, container = ItemInfo.CONTAINER_WORKSPACE, page = 0, x = r.x, y = r.y, title = "Many"))
+            for (i in 0 until n) {
+                val e = apps[i % apps.size]
+                itemDao.insert(appRow(e.key, e.label, fid.toInt(), 0, 0, 0).copy(rank = i))
+            }
+        }
         loadItems()
         post { it.bindLayout(visibleLayout(), complete = true) }
     }

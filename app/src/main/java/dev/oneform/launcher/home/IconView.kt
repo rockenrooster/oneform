@@ -68,10 +68,26 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         ringPaint.strokeWidth = dp(Dimens.RING)
     }
 
-    fun bind(key: ComponentKey, label: CharSequence, icon: Bitmap?) {
+    /** Folder look (DESIGN 2.3 "Folder icon"): a plate with up to four mini icons instead of [icon]. */
+    private var preview: List<Bitmap?>? = null
+    private var plateColor = 0
+    private val plateRect = RectF()
+
+    fun bindFolder(label: CharSequence, previews: List<Bitmap?>) {
+        key = null
+        this.label = label
+        icon = null
+        preview = previews.take(4)
+        contentDescription = label
+        updateShownLabel()
+        invalidate()
+    }
+
+    fun bind(key: ComponentKey?, label: CharSequence, icon: Bitmap?) {
         this.key = key
         this.label = label
         this.icon = icon
+        preview = null
         contentDescription = label
         updateShownLabel()
         invalidate()
@@ -82,7 +98,7 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         invalidate()
     }
 
-    fun hasIcon() = icon != null
+    fun hasIcon() = icon != null || preview != null
 
     /** The icon as drawn (a hardware bitmap except on the first page at cold start). */
     val iconBitmap: Bitmap? get() = icon
@@ -105,6 +121,7 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         }
         ringColor = palette.accent
         panelStateColor = palette.onSurface
+        plateColor = Palette.withAlpha(palette.surface, 0.72f)
         ringPaint.color = ringColor
         updateShownLabel()
         requestLayout()
@@ -154,8 +171,7 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         computeIconRect()
         drawStateFill(canvas)
 
-        val bitmap = icon
-        if (bitmap != null) {
+        if (icon != null || preview != null) {
             val s = 1f - (1f - Motion.PRESS_SCALE) * pressProgress
             val save = canvas.save()
             canvas.scale(s, s, iconRect.centerX(), iconRect.centerY())
@@ -164,7 +180,7 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
                     Color.argb((Motion.PRESS_DARKEN * 255 * pressProgress).toInt(), 0, 0, 0), PorterDuff.Mode.SRC_ATOP,
                 )
             } else null
-            canvas.drawBitmap(bitmap, null, iconRect, iconPaint)
+            drawIconInto(canvas, iconRect)
             canvas.restoreToCount(save)
         }
 
@@ -190,6 +206,31 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
             }
         }
     }
+
+    /** Draws the icon (or the folder plate and previews) into [dst]; also used by the drag view. */
+    fun drawIconInto(canvas: Canvas, dst: RectF) {
+        val p = preview
+        if (p == null) {
+            icon?.let { canvas.drawBitmap(it, null, dst, iconPaint) }
+            return
+        }
+        val size = dst.width()
+        val r = size * Dimens.ICON_CORNER_FRACTION
+        fillPaint.color = plateColor
+        canvas.drawRoundRect(dst, r, r, fillPaint)
+        val mini = size * 20f / 54f
+        val gap = size * 4f / 54f
+        val start = (size - 2 * mini - gap) / 2f
+        for (i in p.indices) {
+            val b = p[i] ?: continue
+            val left = dst.left + start + (i % 2) * (mini + gap)
+            val top = dst.top + start + (i / 2) * (mini + gap)
+            plateRect.set(left, top, left + mini, top + mini)
+            canvas.drawBitmap(b, null, plateRect, iconPaint)
+        }
+    }
+
+    fun isFolder() = preview != null
 
     private fun drawStateFill(canvas: Canvas) {
         val focused = isFocused

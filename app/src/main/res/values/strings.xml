@@ -36,4 +36,19 @@
     <string name="a11y_dock_slot">Dock, position %1$d</string>
     <string name="a11y_moved_to">%1$s moved to %2$s</string>
     <string name="a11y_choose_place">Choose where to move %1$s: %2$d places</string>
+    <string name="folder_hint">Folder</string>
+    <string name="folder_games">Games</string>
+    <string name="folder_audio">Music</string>
+    <string name="folder_video">Video</string>
+    <string name="folder_photos">Photos</string>
+    <string name="folder_social">Social</string>
+    <string name="folder_news">News</string>
+    <string name="folder_maps">Travel</string>
+    <string name="folder_productivity">Productivity</string>
+    <string name="folder_items">Folder %1$s, %2$d apps</string>
+    <string name="menu_app_info">App info</string>
+    <string name="menu_edit">Edit</string>
+    <string name="menu_widgets">Widgets</string>
+    <string name="edit_label_title">Name</string>
+    <string name="added_to_home">Added to home</string>
 </resources>

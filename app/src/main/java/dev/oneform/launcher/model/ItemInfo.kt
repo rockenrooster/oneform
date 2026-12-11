@@ -15,9 +15,12 @@ sealed class ItemInfo {
     abstract val y: Int
     abstract val w: Int
     abstract val h: Int
+    /** Order inside a folder (container >= 0). */
+    open val rank: Int get() = 0
 
     val rect: CellRect get() = CellRect(x, y, w, h)
     val inDock: Boolean get() = container == CONTAINER_DOCK
+    val inFolder: Boolean get() = container >= 0
 
     abstract fun moved(container: Int, page: Int, x: Int, y: Int, w: Int = this.w, h: Int = this.h): ItemInfo
 
@@ -37,6 +40,43 @@ data class AppItem(
     override val h: Int = 2,
     val key: ComponentKey,
     val title: String,
+    override val rank: Int = 0,
+) : ItemInfo() {
+    override fun moved(container: Int, page: Int, x: Int, y: Int, w: Int, h: Int) =
+        copy(container = container, page = page, x = x, y = y, w = w, h = h)
+}
+
+/** A pinned app shortcut (phase 04). Its icon is cached in items.icon. */
+data class ShortcutItem(
+    override val id: Long,
+    override val container: Int,
+    override val page: Int,
+    override val x: Int,
+    override val y: Int,
+    override val w: Int = 2,
+    override val h: Int = 2,
+    val packageName: String,
+    val shortcutId: String,
+    val user: android.os.UserHandle,
+    val title: String,
+    val icon: android.graphics.Bitmap?,
+    override val rank: Int = 0,
+) : ItemInfo() {
+    override fun moved(container: Int, page: Int, x: Int, y: Int, w: Int, h: Int) =
+        copy(container = container, page = page, x = x, y = y, w = w, h = h)
+}
+
+/** A folder; [children] (apps and shortcuts, by rank) are filled in when the model builds a [HomeLayout]. */
+data class FolderItem(
+    override val id: Long,
+    override val container: Int,
+    override val page: Int,
+    override val x: Int,
+    override val y: Int,
+    override val w: Int = 2,
+    override val h: Int = 2,
+    val title: String,
+    val children: List<ItemInfo> = emptyList(),
 ) : ItemInfo() {
     override fun moved(container: Int, page: Int, x: Int, y: Int, w: Int, h: Int) =
         copy(container = container, page = page, x = x, y = y, w = w, h = h)

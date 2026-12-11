@@ -40,6 +40,10 @@ class DragLayer(context: Context) : FrameLayout(context) {
         private set
     var onInsetsChanged: ((SystemInsets) -> Unit)? = null
 
+    /** A touch outside an open menu closes it and is not passed on (the whole stream is swallowed). */
+    var onOutsideDown: ((MotionEvent) -> Boolean)? = null
+    private var swallowing = false
+
     /** Edit mode starts drags on movement (DESIGN 6); returns true when it started one from [MotionEvent]. */
     var editDragStarter: ((MotionEvent) -> Boolean)? = null
 
@@ -101,6 +105,11 @@ class DragLayer(context: Context) : FrameLayout(context) {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) swallowing = onOutsideDown?.invoke(ev) == true
+        if (swallowing) {
+            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) swallowing = false
+            return true
+        }
         router.onTouchEvent(ev)
         lastX = ev.x
         lastY = ev.y

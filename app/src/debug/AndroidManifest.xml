@@ -11,5 +11,10 @@
                 <action android:name="of.CMD" />
             </intent-filter>
         </receiver>
+        <activity
+            android:name="dev.oneform.launcher.DebugShortcutActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 </manifest>

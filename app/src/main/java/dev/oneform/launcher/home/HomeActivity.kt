@@ -21,6 +21,10 @@ import dev.oneform.launcher.ui.Motion
 import kotlin.math.roundToInt
 import dev.oneform.launcher.drag.DragController
 import dev.oneform.launcher.drag.DropTargetBar
+import dev.oneform.launcher.model.FolderItem
+import dev.oneform.launcher.model.ShortcutItem
+import dev.oneform.launcher.popup.PopupMenu
+import dev.oneform.launcher.ui.GlyphDrawable
 import dev.oneform.launcher.ui.dp
 import android.graphics.Rect
 import android.os.Bundle
@@ -86,6 +90,8 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         lateinit var drag: DragController
         lateinit var edit: EditModeController
         lateinit var access: AccessibleMove
+        lateinit var folder: FolderView
+        lateinit var popup: PopupMenu
         /** While the grid panel previews: the real layout and settings to return to. */
         var committedLayout: HomeLayout? = null
         var committedSettings: Settings? = null
@@ -93,6 +99,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
 
     private var dragBack: OnBackInvokedCallback? = null
     private var editBack: OnBackInvokedCallback? = null
+    private var overlayBack: OnBackInvokedCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -134,6 +141,16 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         dragLayer.addView(home, match)
         dragLayer.addView(scrim, FrameLayout.LayoutParams(match))
         dragLayer.addView(drawer, FrameLayout.LayoutParams(match))
+        val folderView = FolderView(this, dragLayer, object : FolderView.Host {
+            override fun bindChild(view: IconView?, item: ItemInfo): IconView {
+                val v = itemView(view, item, onWallpaper = false)
+                drawer.adapter.styler?.invoke(v)
+                return v
+            }
+            override fun rename(folderId: Long, title: String) { graph.model.renameFolder(folderId, title) }
+            override fun onClosed() = updateOverlayBack()
+        }).apply { applyPalette(palette) }
+        dragLayer.addView(folderView, FrameLayout.LayoutParams(match))
         dragLayer.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         dragLayer.addView(snackbar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
 
@@ -154,6 +171,17 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         v.snackbar = snackbar
         v.drag = DragController(dragLayer, workspace, dock, bar, DragHost(v))
         v.edit = EditModeController(this, dragLayer, home, EditHost(v)).apply { applyPalette(palette) }
+        v.folder = folderView
+        v.popup = PopupMenu(this, dragLayer).apply {
+            applyPalette(palette, dragLayer.insets)
+            onDismissed = { updateOverlayBack() }
+        }
+        dragLayer.onOutsideDown = { ev ->
+            if (v.popup.isShowing && !v.popup.contains(ev.x, ev.y)) {
+                v.popup.dismiss()
+                true
+            } else false
+        }
         v.access = AccessibleMove(this, workspace, dock, { dragLayer.announceForAccessibility(it) }) { moves ->
             graph.model.moveItems(moves)
         }
@@ -256,32 +284,9 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         collect(v.dock)
 
         for (item in layout.items) {
-            if (item !is AppItem) continue
+            if (item !is AppItem && item !is ShortcutItem && item !is FolderItem) continue
             val parent: CellLayout = if (item.inDock) v.dock else pages.getOrNull(item.page) ?: continue
-            val view = existing.remove(item.id) ?: IconView(this, onWallpaper = true).also { icon ->
-                icon.setOnClickListener {
-                    val cur = views
-                    if (cur != null && cur.edit.active) cur.edit.select(icon)
-                    else (icon.item as? AppItem)?.let { launch(it.key, icon) }
-                }
-                icon.setOnLongClickListener { startItemDrag(icon); true }
-                // Drag-free editing (DESIGN 10): Move and Remove as accessibility actions.
-                ViewCompat.addAccessibilityAction(icon, getString(R.string.a11y_move)) { _, _ ->
-                    val cur = views ?: return@addAccessibilityAction false
-                    val it = icon.item ?: return@addAccessibilityAction false
-                    cur.access.start(it, cur.layout?.items ?: emptyList(), cur.settings.dockCount)
-                    true
-                }
-                ViewCompat.addAccessibilityAction(icon, getString(R.string.a11y_remove)) { _, _ ->
-                    val cur = views ?: return@addAccessibilityAction false
-                    icon.item?.let { DragHost(cur).removeItem(it) }
-                    true
-                }
-            }
-            if (view.item != item) {
-                view.item = item
-                view.bind(item.key, item.title, graph.iconLoader.peek(item.key))
-            }
+            val view = itemView(existing.remove(item.id), item, onWallpaper = true)
             val lp = CellLayout.LayoutParams(item.x, if (item.inDock) 0 else item.y, item.w, if (item.inDock) 2 else item.h)
             if (view.parent !== parent) {
                 (view.parent as? ViewGroup)?.removeView(view)
@@ -291,6 +296,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             }
         }
         for (stale in existing.values) (stale.parent as? ViewGroup)?.removeView(stale)
+        if (v.folder.isOpen) v.folder.update(layout.items.firstOrNull { it.id == v.folder.folder?.id } as? FolderItem)
 
         if (pages != v.workspace.pages) {
             val page = if (keepPage >= 0) keepPage else if (firstBind) s.defaultPage else v.workspace.currentPage
@@ -326,6 +332,11 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         fun refresh(group: ViewGroup) {
             for (i in 0 until group.childCount) {
                 val icon = group.getChildAt(i) as? IconView ?: continue
+                val f = icon.item as? FolderItem
+                if (f != null) {
+                    icon.bindFolder(folderLabel(f), previews(f))
+                    continue
+                }
                 val key = icon.key ?: continue
                 graph.iconLoader.peek(key)?.let { icon.setIcon(it) }
             }
@@ -496,6 +507,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     private fun applyOverlayInsets(v: Views, ins: dev.oneform.launcher.ui.SystemInsets) {
         v.bar.setTopInset(ins.top)
         v.edit.applyInsets(ins)
+        v.folder.applyInsets(ins)
         val lp = v.snackbar.layoutParams as FrameLayout.LayoutParams
         val side = dp(16f).toInt()
         lp.setMargins(ins.left + side, 0, ins.right + side, ins.bottom + side)
@@ -505,14 +517,190 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     private fun startItemDrag(icon: IconView) {
         val v = views ?: return
         val item = icon.item ?: return
-        val bitmap = icon.iconBitmap ?: return
-        v.drag.startDrag(icon, bitmap, item, null)
+        if (!icon.hasIcon()) return
+        v.popup.dismiss(animate = false)
+        v.drag.startDrag(icon, item, null)
+        if (!v.edit.active && (item is AppItem || item is ShortcutItem)) showPopup(v, icon, item, null)
     }
 
     private fun startDrawerDrag(entry: AppEntry, icon: IconView) {
         val v = views ?: return
-        val bitmap = icon.iconBitmap ?: return
-        v.drag.startDrag(icon, bitmap, null, entry)
+        if (!icon.hasIcon()) return
+        v.popup.dismiss(animate = false)
+        v.drag.startDrag(icon, null, DragController.NewItem.App(entry))
+        showPopup(v, icon, null, entry)
+    }
+
+    // ---- items, folders, menu (phase 04) -----------------------------------------------------------------------
+
+    /** Builds or rebinds an item's view (home screen, dock or folder). */
+    private fun itemView(existing: IconView?, item: ItemInfo, onWallpaper: Boolean): IconView {
+        val view = existing ?: IconView(this, onWallpaper).also { icon ->
+            icon.setOnClickListener { onItemClick(icon) }
+            icon.setOnLongClickListener { startItemDrag(icon); true }
+            // Drag-free editing (DESIGN 10): Move and Remove as accessibility actions.
+            ViewCompat.addAccessibilityAction(icon, getString(R.string.a11y_move)) { _, _ ->
+                val cur = views ?: return@addAccessibilityAction false
+                val it = icon.item?.takeIf { !it.inFolder } ?: return@addAccessibilityAction false
+                cur.access.start(it, cur.layout?.items ?: emptyList(), cur.settings.dockCount)
+                true
+            }
+            ViewCompat.addAccessibilityAction(icon, getString(R.string.a11y_remove)) { _, _ ->
+                val cur = views ?: return@addAccessibilityAction false
+                icon.item?.let { DragHost(cur).removeItem(it) }
+                true
+            }
+        }
+        if (view.item != item) {
+            view.item = item
+            when (item) {
+                is AppItem -> view.bind(item.key, item.title, graph.iconLoader.peek(item.key))
+                is ShortcutItem -> view.bind(null, item.title, item.icon)
+                is FolderItem -> {
+                    view.bindFolder(folderLabel(item), previews(item))
+                    view.contentDescription = getString(R.string.folder_items, folderLabel(item), item.children.size)
+                }
+            }
+        }
+        return view
+    }
+
+    private fun findViewForItem(v: Views, id: Long): IconView? = DragHost(v).findView(id)
+
+    private fun folderLabel(f: FolderItem) = f.title.ifEmpty { getString(R.string.folder_hint) }
+
+    private fun previews(f: FolderItem): List<android.graphics.Bitmap?> = f.children.take(4).map {
+        when (it) {
+            is AppItem -> graph.iconLoader.peek(it.key)
+            is ShortcutItem -> it.icon
+            else -> null
+        }
+    }
+
+    private fun onItemClick(icon: IconView) {
+        val v = views ?: return
+        if (v.edit.active && icon.item?.inFolder != true) {
+            v.edit.select(icon)
+            return
+        }
+        when (val item = icon.item) {
+            is AppItem -> launch(item.key, icon)
+            is ShortcutItem -> launchShortcut(item.packageName, item.shortcutId, item.user, icon)
+            is FolderItem -> {
+                v.popup.dismiss(animate = false)
+                v.folder.open(item, icon)
+                updateOverlayBack()
+            }
+            else -> Unit
+        }
+    }
+
+    private fun launchShortcut(pkg: String, id: String, user: android.os.UserHandle, view: View) {
+        val r = Rect(0, 0, view.width, view.height)
+        val loc = IntArray(2)
+        view.getLocationOnScreen(loc)
+        val bounds = Rect(r).apply { offset(loc[0], loc[1]) }
+        val opts = ActivityOptions.makeClipRevealAnimation(view, 0, 0, view.width, view.height)
+        if (!graph.shortcutRepository.start(pkg, id, user, bounds, opts)) {
+            Toast.makeText(this, R.string.app_not_available, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** The long-press menu for an item on the home screen ([item]) or in the drawer ([entry]). */
+    private fun showPopup(v: Views, icon: IconView, item: ItemInfo?, entry: AppEntry?) {
+        val r = Rect()
+        icon.iconBounds(r)
+        val bounds = RectF(r)
+        dragLayer.mapFromDescendant(icon, bounds)
+        val key = (item as? AppItem)?.key ?: entry?.key
+        val pkg = key?.packageName ?: (item as? ShortcutItem)?.packageName
+        val actions = ArrayList<PopupMenu.Action>()
+        if (pkg != null) actions += PopupMenu.Action(GlyphDrawable.Glyph.INFO, getString(R.string.menu_app_info)) {
+            v.popup.dismiss()
+            val comp = key?.component
+            val user = key?.user ?: (item as? ShortcutItem)?.user ?: android.os.Process.myUserHandle()
+            runCatching {
+                if (comp != null) getSystemService(LauncherApps::class.java).startAppDetailsActivity(comp, user, null, null)
+                else startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null)))
+            }
+        }
+        val editable: ItemInfo? = item ?: entry?.let { AppItem(-1, 0, 0, 0, 0, key = it.key, title = it.label) }
+        if (editable != null) actions += PopupMenu.Action(GlyphDrawable.Glyph.EDIT, getString(R.string.menu_edit)) {
+            v.popup.dismiss()
+            editLabel(editable)
+        }
+        if (item != null) actions += PopupMenu.Action(GlyphDrawable.Glyph.CLOSE, getString(R.string.drop_remove)) {
+            v.popup.dismiss()
+            DragHost(v).removeItem(item)
+        }
+        if (pkg != null && item !is ShortcutItem && DragHost(v).canUninstall(pkg)) {
+            actions += PopupMenu.Action(GlyphDrawable.Glyph.TRASH, getString(R.string.drop_uninstall)) {
+                v.popup.dismiss()
+                DragHost(v).uninstall(pkg)
+            }
+        }
+        v.popup.applyPalette(v.palette, dragLayer.insets)
+        v.popup.show(bounds, actions)
+        updateOverlayBack()
+        if (key != null) graph.model.loadMenuShortcuts(key) { list ->
+            if (!v.popup.isShowing) return@loadMenuShortcuts
+            v.popup.setShortcuts(list, object : PopupMenu.ShortcutHandler {
+                override fun launch(info: android.content.pm.ShortcutInfo, row: View) {
+                    v.popup.dismiss()
+                    launchShortcut(info.`package`, info.id, info.userHandle, row)
+                }
+                override fun drag(info: android.content.pm.ShortcutInfo, icon: android.graphics.Bitmap?, row: View, iconBounds: RectF) {
+                    v.popup.dismiss(animate = false)
+                    v.drag.startDrag(row, iconBounds, { c, dst -> icon?.let { c.drawBitmap(it, null, dst, null) } }, null,
+                        DragController.NewItem.Shortcut(info))
+                }
+            })
+        }
+    }
+
+    private fun editLabel(item: ItemInfo) {
+        val current = when (item) {
+            is AppItem -> item.title
+            is ShortcutItem -> item.title
+            else -> return
+        }
+        val input = android.widget.EditText(this).apply {
+            setText(current)
+            setSelection(text.length)
+            setSingleLine()
+        }
+        val box = FrameLayout(this).apply {
+            val pad = dp(20f).toInt()
+            setPadding(pad, dp(8f).toInt(), pad, 0)
+            addView(input)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.edit_label_title)
+            .setView(box)
+            .setPositiveButton(R.string.done) { _, _ -> graph.model.setLabel(item, input.text.toString()) }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    /** One Back callback for the popup and the open folder (API 33+), registered while either is shown. */
+    private fun updateOverlayBack() {
+        val v = views ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val needed = v.popup.isShowing || v.folder.isOpen
+        if (needed && overlayBack == null) {
+            val cb = OnBackInvokedCallback { closeOverlay(v) }
+            overlayBack = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+        } else if (!needed && overlayBack != null) {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(overlayBack!!)
+            overlayBack = null
+        }
+    }
+
+    private fun closeOverlay(v: Views): Boolean = when {
+        v.popup.isShowing -> { v.popup.dismiss(); true }
+        v.folder.isOpen -> { v.folder.close(animate = true); true }
+        else -> false
     }
 
     private inner class DragHost(private val v: Views) : DragController.Host {
@@ -543,14 +731,37 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         }
 
         override fun onDragStarted(fromDrawer: Boolean) {
-            if (fromDrawer) v.state.closeDrawer()
-            if (!v.edit.active) v.home.setDragShrink(true, v.bar.barHeight)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && dragBack == null) {
                 val cb = OnBackInvokedCallback { v.drag.cancel() }
                 dragBack = cb
                 onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
             }
         }
+
+        override fun onDragMoved(fromDrawer: Boolean) {
+            v.popup.dismiss()
+            if (fromDrawer) v.state.closeDrawer()
+            if (!v.edit.active && !v.folder.isOpen) v.home.setDragShrink(true, v.bar.barHeight)
+        }
+
+        override val folderOpen: Boolean get() = v.folder.isOpen
+        override fun folderRankAt(x: Float, y: Float): Int? = if (v.folder.panelContains(x, y)) v.folder.rankAt(x, y) else null
+        override fun closeFolderForDrag() {
+            v.folder.close(animate = true)
+            if (!v.edit.active) v.home.setDragShrink(true, v.bar.barHeight)
+        }
+
+        override fun commitFolderDrop(targetId: Long, incoming: LauncherModel.Incoming) { graph.model.folderDrop(targetId, incoming) }
+
+        override fun commitFolderReorder(incoming: LauncherModel.Incoming, rank: Int) {
+            val f = v.folder.folder ?: return
+            graph.model.folderReorder(f.id, incoming, rank)
+        }
+
+        override fun commitAddShortcut(
+            info: android.content.pm.ShortcutInfo, container: Int, page: Int, x: Int, y: Int,
+            displaced: List<LauncherModel.ItemMove>,
+        ) { graph.model.addShortcut(info, container, page, x, y, displaced) }
 
         override fun onDragEnded() {
             if (!v.edit.active) v.home.setDragShrink(false, 0)
@@ -631,6 +842,11 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 (intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT) != Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT
             val v = views ?: return
             if (v.drag.isDragging) v.drag.cancel()
+            v.popup.dismiss(animate = false)
+            if (v.folder.isOpen) {
+                v.folder.close(animate = alreadyOnHome)
+                return
+            }
             if (v.edit.active) v.edit.exit() else v.state.onHomeIntent(alreadyOnHome)
         }
     }
@@ -650,6 +866,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         when {
             v.drag.isDragging -> v.drag.cancel()
             v.access.active -> v.access.cancel()
+            closeOverlay(v) -> Unit
             v.edit.active -> v.edit.onBack()
             else -> v.state.handleBack()
         }
@@ -707,7 +924,14 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 arr.put(JSONObject().apply {
                     put("id", item.id); put("c", item.container); put("p", item.page)
                     put("x", item.x); put("y", item.y); put("w", item.w); put("h", item.h)
-                    if (item is AppItem) put("t", item.title)
+                    put("k", when (item) { is AppItem -> "AppItem"; is ShortcutItem -> "ShortcutItem"; is FolderItem -> "FolderItem"; else -> "Other" })
+                    when (item) {
+                        is AppItem -> put("t", item.title)
+                        is ShortcutItem -> put("t", item.title)
+                        is FolderItem -> put("t", item.title)
+                        else -> Unit
+                    }
+                    if (item.inFolder) put("r", item.rank)
                 })
             }
             out.put("items", arr)
@@ -728,6 +952,11 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 intent.getIntExtra("x", 0), intent.getIntExtra("y", 0),
             )
             "clear_layout" -> graph.model.debugClearLayout()
+            "make_folder" -> graph.model.debugFolder(intent.getIntExtra("n", 20))
+            "open_folder" -> {
+                val f = v.layout?.items?.filterIsInstance<FolderItem>()?.firstOrNull { it.title == intent.getStringExtra("title") } ?: return false
+                findViewForItem(v, f.id)?.let { onItemClick(it) }
+            }
             "a11y_move" -> {
                 val id = intent.getLongExtra("id", -1)
                 val item = v.layout?.items?.firstOrNull { it.id == id } ?: return false

@@ -57,6 +57,19 @@
             </intent-filter>
         </activity>
 
+        <!-- requestPinShortcut from other apps (phase 04, R6): accepted at once, placed automatically. -->
+        <activity
+            android:name=".settings.PinItemActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+            </intent-filter>
+        </activity>
+
         <!-- Boot milestones for the diagnostics log (PLAN 5.3 M5). -->
         <receiver
             android:name=".boot.BootReceiver"

@@ -11,7 +11,7 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 - [x] R3 Direct boot and HOME resolution in AOSP 15/16 (before phase 01 exit; blocks M1 as designed)
 - [ ] R4 OnePlus / OxygenOS evidence (before phase 07)
 - [ ] R5 AppWidget host details (before phase 05)
-- [ ] R6 Shortcuts and pin requests (before phase 04)
+- [x] R6 Shortcuts and pin requests (before phase 04)
 - [ ] R7 LauncherApps callbacks, install sessions, profiles, archiving (before phase 10)
 - [ ] R8 Icon-pack formats (before phase 09)
 - [ ] R9 Notification badges and restricted settings (phase 07 for the settings part, phase 10 for the rest)
@@ -66,10 +66,10 @@ anything built but not run. Below the checklist, add a dated entry per phase: wh
 
 ## Phase 04: Folders, long-press menu, shortcuts
 
-- [ ] T1 Folders (model, icon, panel, zones, rename, paging)
-- [ ] T2 Popup menu
-- [ ] T3 Shortcuts, pinning, `PinItemActivity`
-- [ ] Acceptance 1 to 8
+- [x] T1 Folders (model, icon, panel, zones, rename, paging)
+- [x] T2 Popup menu
+- [x] T3 Shortcuts, pinning, `PinItemActivity`
+- [x] Acceptance 1 to 8 (8: one 46 ms frame on the first open of a 20-item folder after a cold start; see log)
 
 ## Phase 05: Widgets
 
@@ -313,3 +313,34 @@ Bugs found and fixed while testing:
 
 Design changes (DESIGN.md updated): workspace shrink during drags; grid panel about 290 dp, not 208; no Remove target
 for items dragged from the drawer. Phase 11 should look again at the drop panel over the first row in edit mode.
+
+### 2026-12-11: phase 04, folders, long-press menu, shortcuts
+
+Built: `FolderItem`/`ShortcutItem`, folder model operations with `core/folder/FolderRules` (dissolve at one item,
+delete when empty, dense ranks, name suggestion from `ApplicationInfo.category`), `FolderView` (opaque panel, open
+from the icon, rename in place above the keyboard, 4 x 4 pages), folder look in `IconView` (plate + 2 x 2 previews),
+folder zones and the folder ring in the drag system, reorder inside an open folder and leaving it after 300 ms
+outside, `PopupMenu` (shortcut rows, action bar: App info, Edit, Remove, Uninstall), label overrides (Edit),
+`ShortcutRepository` (R6), shortcut drag-to-pin, `PinItemActivity`, `onShortcutsChanged`, debug
+`DebugShortcutActivity` (`publish_shortcuts`, `pin_request`), `make_folder`, `open_folder`, `perf.ps1 -Frames
+folder|popup`. JVM tests: 31 (adds `FolderRulesTest`).
+
+Acceptance (emulator):
+1. YouTube dropped on Maps' centre after the ring -> folder at Maps' cell; Gmail dropped on it -> added (rank 2).
+2. Folder opens from its icon; rename "Work" with the keyboard up, panel above it; reorder (Calendar to rank 2) and
+   drag out (Settings to (4,8) after holding outside) checked with `dump`.
+3. Uninstall YouTube (in the folder): removed; uninstall Gmail: the folder dissolves into Maps in its cell.
+   Reinstalling does not bring them back.
+4. A 20-item folder pages (16 + 4, page dots).
+5. Chrome's menu lists "New tab"; dragging it to the home screen pins it (`dumpsys shortcut`); it survives a
+   force-stop (icon from `items.icon`) and launches Chrome.
+6. `requestPinShortcut` from the debug app: placed on the page after the home page, callback received.
+7. Uninstall from the menu is the system dialog (not run to confirmation on the image's system apps); uninstalling
+   removes icons inside folders (3).
+8. Staging: folder open/close p95 21 ms, p99 32-46 ms (the 46 ms frame is the first open after a cold start,
+   creating 20 child views); popup p95 18-22, p99 21-34 ms. First measurement before fixes: folder p95 34 ms
+   (children rebuilt on every open, no hardware layer); fixed by keeping children of an unchanged folder and
+   animating on a hardware layer.
+
+Notes: the debug dump now writes fixed type names (R8 renames classes in staging). `drop-target` panel shows only
+after the finger moves, so a long-press that only opens the menu does not flash it.

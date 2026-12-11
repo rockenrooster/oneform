@@ -35,7 +35,11 @@ class AppGraph(val app: Context) {
         AppsRepository(app, modelHandler)
     }
 
-    val model by lazy { LauncherModel(app, modelHandler, unlockGate, iconLoader, userSerials) { appsRepository } }
+    val shortcutRepository by lazy { dev.oneform.launcher.model.ShortcutRepository(app) }
+
+    val model by lazy {
+        LauncherModel(app, modelHandler, unlockGate, iconLoader, userSerials, { appsRepository }, { shortcutRepository })
+    }
 
     /** The live home activity, for the debug receiver. */
     @Volatile var home: WeakReference<HomeActivity>? = null

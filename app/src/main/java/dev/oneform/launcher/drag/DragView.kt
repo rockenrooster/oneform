@@ -1,11 +1,9 @@
 package dev.oneform.launcher.drag
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Outline
-import android.graphics.Paint
-import android.graphics.Rect
+import android.graphics.RectF
 import android.view.View
 import android.view.ViewOutlineProvider
 import dev.oneform.launcher.ui.dp
@@ -15,9 +13,8 @@ import dev.oneform.launcher.ui.dp
  * The shadow is the platform's elevation shadow on the icon's outline (circle until icon shapes come in phase 09),
  * drawn by the GPU, so hardware bitmaps can be used as they are.
  */
-class DragView(context: Context, private val bitmap: Bitmap, val size: Int) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val dst = Rect(0, 0, size, size)
+class DragView(context: Context, private val painter: (Canvas, RectF) -> Unit, val size: Int) : View(context) {
+    private val dst = RectF(0f, 0f, size.toFloat(), size.toFloat())
 
     init {
         elevation = dp(8f)
@@ -33,6 +30,6 @@ class DragView(context: Context, private val bitmap: Bitmap, val size: Int) : Vi
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) = setMeasuredDimension(size, size)
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawBitmap(bitmap, null, dst, paint)
+        painter(canvas, dst)
     }
 }

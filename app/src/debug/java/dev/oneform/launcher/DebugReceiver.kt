@@ -25,6 +25,15 @@ class DebugReceiver : BroadcastReceiver() {
         when (cmd) {
             "dump" -> dump(context, graph, state, intent.getBooleanExtra("items", false))
             "bootlog" -> state.put("bootlog", graph.bootLog.read().takeLast(20).joinToString("\n"))
+            "publish_shortcuts", "pin_request" -> {
+                context.startActivity(
+                    Intent(context, DebugShortcutActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        .putExtra("pin", cmd == "pin_request"),
+                )
+                state.put("started", cmd)
+            }
+            "pin_callback" -> state.put("pinAccepted", true)
             else -> {
                 val home = graph.home?.get()
                 if (home == null || !home.debugCommand(cmd, intent)) state.put("error", "unknown or unavailable: $cmd")

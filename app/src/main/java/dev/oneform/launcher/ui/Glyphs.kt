@@ -14,7 +14,7 @@ import androidx.annotation.ColorInt
  * vector resources on the home screen's start path.
  */
 class GlyphDrawable(private val glyph: Glyph, private val sizePx: Int, @ColorInt color: Int) : Drawable() {
-    enum class Glyph { WIDGETS, WALLPAPER, GRID, SETTINGS, HOME, TRASH, PLUS, MINUS, CHECK, CLOSE }
+    enum class Glyph { WIDGETS, WALLPAPER, GRID, SETTINGS, HOME, TRASH, PLUS, MINUS, CHECK, CLOSE, INFO, EDIT, HANDLE }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -87,6 +87,17 @@ class GlyphDrawable(private val glyph: Glyph, private val sizePx: Int, @ColorInt
             }
             Glyph.MINUS -> { path.moveTo(x(5f), y(12f)); path.lineTo(x(19f), y(12f)) }
             Glyph.CHECK -> { path.moveTo(x(5f), y(12.5f)); path.lineTo(x(10f), y(17.5f)); path.lineTo(x(19f), y(7f)) }
+            Glyph.INFO -> {
+                canvas.drawCircle(x(12f), y(12f), 9f * s, paint)
+                path.moveTo(x(12f), y(11f)); path.lineTo(x(12f), y(16.5f))
+                canvas.drawCircle(x(12f), y(7.8f), 0.6f * s, paint)
+            }
+            Glyph.EDIT -> {
+                path.moveTo(x(4f), y(20f)); path.lineTo(x(8f), y(19f)); path.lineTo(x(19f), y(8f))
+                path.lineTo(x(16f), y(5f)); path.lineTo(x(5f), y(16f)); path.close()
+                path.moveTo(x(14f), y(7f)); path.lineTo(x(17f), y(10f))
+            }
+            Glyph.HANDLE -> for (cx in listOf(9f, 15f)) for (cy in listOf(7f, 12f, 17f)) canvas.drawCircle(x(cx), y(cy), 0.9f * s, paint)
             Glyph.CLOSE -> {
                 path.moveTo(x(6f), y(6f)); path.lineTo(x(18f), y(18f)); path.moveTo(x(18f), y(6f)); path.lineTo(x(6f), y(18f))
             }

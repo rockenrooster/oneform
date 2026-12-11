@@ -1,6 +1,7 @@
 package dev.oneform.launcher.drag
 
-import android.graphics.Bitmap
+import android.content.pm.ShortcutInfo
+import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.RectF
 import android.util.Log
@@ -16,9 +17,13 @@ import dev.oneform.launcher.home.DragLayer
 import dev.oneform.launcher.home.IconView
 import dev.oneform.launcher.home.Workspace
 import dev.oneform.launcher.model.AppEntry
+import dev.oneform.launcher.model.AppItem
+import dev.oneform.launcher.model.FolderItem
 import dev.oneform.launcher.model.HomeLayout
 import dev.oneform.launcher.model.ItemInfo
+import dev.oneform.launcher.model.LauncherModel
 import dev.oneform.launcher.model.LauncherModel.ItemMove
+import dev.oneform.launcher.model.ShortcutItem
 import dev.oneform.launcher.ui.Compat
 import dev.oneform.launcher.ui.Dimens
 import dev.oneform.launcher.ui.Haptics
@@ -30,9 +35,9 @@ import kotlin.math.roundToInt
 
 /**
  * OneForm's own drag-and-drop (PLAN 6.6, DESIGN 6), not `View.startDragAndDrop`: the item becomes a [DragView] in
- * the [DragLayer] that follows the finger; targets are the current page, the dock and the [DropTargetBar]. A hover
- * that needs other items to move is previewed after a 120 ms dwell (the solver's moves, animated) and reverted when
- * the finger moves on; the drop commits everything in one transaction.
+ * the [DragLayer] that follows the finger; targets are the current page, the dock, an icon's folder zone, an open
+ * folder and the [DropTargetBar]. A hover that needs other items to move is previewed after a 120 ms dwell (the
+ * solver's moves, animated) and reverted when the finger moves on; the drop commits everything in one transaction.
  */
 class DragController(
     private val dragLayer: DragLayer,
@@ -49,28 +54,45 @@ class DragController(
         /** The icon's bounds inside a cell of [cell] that spans [rect], in [cell]'s coordinates. */
         fun iconBoundsIn(cell: CellLayout, rect: CellRect, inDock: Boolean, out: RectF)
         fun onDragStarted(fromDrawer: Boolean)
+        /** The finger moved past the slop: the long-press menu goes, a drawer under the drag closes. */
+        fun onDragMoved(fromDrawer: Boolean)
         fun onDragEnded()
         fun commitMoves(moves: List<ItemMove>)
         fun commitAdd(entry: AppEntry, container: Int, page: Int, x: Int, y: Int, displaced: List<ItemMove>)
+        fun commitAddShortcut(info: ShortcutInfo, container: Int, page: Int, x: Int, y: Int, displaced: List<ItemMove>)
+        fun commitFolderDrop(targetId: Long, incoming: LauncherModel.Incoming)
+        fun commitFolderReorder(incoming: LauncherModel.Incoming, rank: Int)
         fun removeItem(item: ItemInfo)
         fun uninstall(packageName: String)
         fun canUninstall(packageName: String): Boolean
         /** Adds an empty page at the end (UI only until something is dropped on it); returns its index. */
         fun addEmptyPage(): Int
+        val folderOpen: Boolean
+        fun folderRankAt(x: Float, y: Float): Int?
+        fun closeFolderForDrag()
+    }
+
+    /** Something dragged that is not on the home screen yet. */
+    sealed class NewItem {
+        data class App(val entry: AppEntry) : NewItem()
+        data class Shortcut(val info: ShortcutInfo) : NewItem()
     }
 
     private sealed class Target {
         data class Page(val page: Int, val rect: CellRect) : Target()
         data class Dock(val rect: CellRect) : Target()
+        data class Zone(val targetId: Long, val inDock: Boolean, val page: Int, val rect: CellRect) : Target()
+        data class Rank(val rank: Int) : Target()
+        object OutsideFolder : Target()
         data class Bar(val which: DropTargetBar.Target) : Target()
         object None : Target()
     }
 
     private class Session(
         val item: ItemInfo?,
-        val entry: AppEntry?,
-        val packageName: String,
-        val source: IconView?,
+        val newItem: NewItem?,
+        val packageName: String?,
+        val source: View?,
         val view: DragView,
         val offsetX: Float,
         val offsetY: Float,
@@ -88,6 +110,7 @@ class DragController(
         var solution: GridSolver.Solution? = null
         var pending: GridSolver.Solution? = null
         var swapId: Long = -1
+        var zoneReady = false
         var edge = 0
         val previewed = ArrayList<View>()
         var outlined: CellLayout? = null
@@ -96,30 +119,42 @@ class DragController(
     private var session: Session? = null
     private val dwellTask = Runnable { onDwell() }
     private val edgeTask = Runnable { onEdge() }
+    private val folderExitTask = Runnable { session?.let { host.closeFolderForDrag(); setTarget(it, Target.None) } }
     private val slop = dragLayer.dp(Dimens.TOUCH_SLOP)
 
     override val isDragging: Boolean get() = session != null
 
     // ---- start -------------------------------------------------------------------------------------------------
 
+    /** Lifts an icon on the home screen, in a folder or in the drawer. */
+    fun startDrag(icon: IconView, item: ItemInfo?, newItem: NewItem?) {
+        val r = Rect()
+        icon.iconBounds(r)
+        startDrag(icon, RectF(r), { c, dst -> icon.drawIconInto(c, dst) }, item, newItem)
+    }
+
     /**
      * Lifts [source] (DESIGN 4 "Drag pickup"): haptic, the icon scales to 1.12 with its shadow, the label goes. For an
-     * item already placed, [item] is set and the source view hides; from the drawer, [entry] is set instead.
+     * item already placed, [item] is set and the source view hides; otherwise [newItem] says what will be added.
      */
-    fun startDrag(source: IconView, bitmap: Bitmap, item: ItemInfo?, entry: AppEntry?) {
+    fun startDrag(source: View, iconBounds: RectF, painter: (Canvas, RectF) -> Unit, item: ItemInfo?, newItem: NewItem?) {
         if (session != null) return
-        val pkg = (item as? dev.oneform.launcher.model.AppItem)?.key?.packageName ?: entry?.packageName ?: return
-        val iconRect = Rect()
-        source.iconBounds(iconRect)
-        val r = RectF(iconRect)
+        val pkg = when {
+            item is AppItem -> item.key.packageName
+            item is ShortcutItem -> item.packageName
+            newItem is NewItem.App -> newItem.entry.packageName
+            newItem is NewItem.Shortcut -> newItem.info.`package`
+            else -> null
+        }
+        val r = RectF(iconBounds)
         dragLayer.mapFromDescendant(source, r)
         val size = r.width().roundToInt().coerceAtLeast(1)
-        val dv = DragView(dragLayer.context, bitmap, size)
+        val dv = DragView(dragLayer.context, painter, size)
         dragLayer.addView(dv, FrameLayout.LayoutParams(size, size))
         dv.translationX = r.left
         dv.translationY = r.top
         val s = Session(
-            item, entry, pkg, source.takeIf { item != null }, dv,
+            item, newItem, pkg, source.takeIf { item != null }, dv,
             dragLayer.lastX - r.left, dragLayer.lastY - r.top, dragLayer.lastX, dragLayer.lastY,
         )
         session = s
@@ -128,8 +163,7 @@ class DragController(
         animateScale(dv, Motion.DRAG_SCALE, Motion.PICKUP_MS)
         Haptics.longPress(dragLayer)
         bar.showRemove = item != null
-        bar.showUninstall = host.canUninstall(pkg)
-        bar.show()
+        bar.showUninstall = item !is FolderItem && pkg != null && host.canUninstall(pkg)
         host.onDragStarted(fromDrawer = item == null)
         Log.d(TAG, "start $pkg at ${dragLayer.lastX},${dragLayer.lastY} item=${item?.id}")
     }
@@ -147,17 +181,27 @@ class DragController(
     /** Back or Escape during a drag. */
     fun cancel() {
         val s = session ?: return
-        dragLayer.removeCallbacks(dwellTask)
-        dragLayer.removeCallbacks(edgeTask)
+        removeCallbacks()
         revertPreview(s)
         returnToOrigin(s)
+    }
+
+    private fun removeCallbacks() {
+        dragLayer.removeCallbacks(dwellTask)
+        dragLayer.removeCallbacks(edgeTask)
+        dragLayer.removeCallbacks(folderExitTask)
     }
 
     private fun move(x: Float, y: Float) {
         val s = session ?: return
         s.view.translationX = x - s.offsetX
         s.view.translationY = y - s.offsetY
-        if (!s.moved && hypot(x - s.startX, y - s.startY) > slop) s.moved = true
+        if (!s.moved && hypot(x - s.startX, y - s.startY) > slop) {
+            s.moved = true
+            bar.show()
+            host.onDragMoved(fromDrawer = s.item == null && s.newItem is NewItem.App)
+        }
+        if (!s.moved) return
         val dx = x - s.lastX
         val dy = y - s.lastY
         if (abs(dx) > 1f || abs(dy) > 1f) {
@@ -175,13 +219,19 @@ class DragController(
         bar.hit(x, y)?.let { return Target.Bar(it) }
         val cx = s.view.translationX + s.view.size / 2f
         val cy = s.view.translationY + s.view.size / 2f
+        if (host.folderOpen) {
+            if (s.item is FolderItem) return Target.OutsideFolder
+            return host.folderRankAt(cx, cy)?.let { Target.Rank(it) } ?: Target.OutsideFolder
+        }
         val settings = host.settings
+        val canFolder = s.item !is FolderItem && s.spanW == 2 && s.spanH == 2
 
         val pt = floatArrayOf(cx, cy)
         dragLayer.mapToDescendant(dock, pt)
         if (settings.dockCount > 0 && s.spanW == 2 && s.spanH == 2 && pt[0] >= 0 && pt[0] <= dock.width &&
             pt[1] >= -dragLayer.dp(12f) && pt[1] <= dock.height + dragLayer.dp(12f)
         ) {
+            if (canFolder) zoneAt(s, dock, pt, inDock = true, page = 0)?.let { return it }
             val slot = (pt[0] / (dock.width.toFloat() / settings.dockCount)).toInt().coerceIn(0, settings.dockCount - 1)
             return Target.Dock(CellRect(slot * 2, 0, 2, 2))
         }
@@ -194,12 +244,28 @@ class DragController(
         val uw = page.unitWidth
         val uh = page.unitHeight
         if (uw <= 0f || uh <= 0f) return Target.None
+        if (canFolder) zoneAt(s, page, pt, inDock = false, page = workspace.currentPage)?.let { return it }
         val step = settings.step
         val ux = (pt[0] - page.paddingLeft) / uw - s.spanW / 2f
         val uy = (pt[1] - page.paddingTop) / uh - s.spanH / 2f
         val gx = snap(ux, step).coerceIn(0, maxOf(0, page.cols * 2 - s.spanW))
         val gy = snap(uy, step).coerceIn(0, maxOf(0, page.rows * 2 - s.spanH))
         return Target.Page(workspace.currentPage, CellRect(gx, gy, s.spanW, s.spanH))
+    }
+
+    /** The folder zone (DESIGN 6): within 0.35 of a cell width of an icon's centre. [pt] is in [cell]'s coordinates. */
+    private fun zoneAt(s: Session, cell: CellLayout, pt: FloatArray, inDock: Boolean, page: Int): Target.Zone? {
+        val items = host.layout?.items ?: return null
+        val b = RectF()
+        val radius = Motion.FOLDER_ZONE * cell.unitWidth * 2f
+        for (it in items) {
+            if (it.id == s.item?.id || it.w != 2 || it.h != 2) continue
+            if (it !is AppItem && it !is ShortcutItem && it !is FolderItem) continue
+            if (inDock != it.inDock || (!inDock && it.page != page)) continue
+            host.iconBoundsIn(cell, it.rect, inDock, b)
+            if (hypot(pt[0] - b.centerX(), pt[1] - b.centerY()) <= radius) return Target.Zone(it.id, inDock, page, it.rect)
+        }
+        return null
     }
 
     private fun snap(v: Float, step: Int) = ((v / step).roundToInt() * step)
@@ -211,13 +277,15 @@ class DragController(
 
     private fun setTarget(s: Session, t: Target) {
         if (t == s.target) return
-        dragLayer.removeCallbacks(dwellTask)
+        removeCallbacks()
+        if (s.edge != 0) dragLayer.postDelayed(edgeTask, Motion.EDGE_FIRST_MS)
         revertPreview(s)
-        s.outlined?.landingOutline = null
+        s.outlined?.let { it.landingOutline = null; it.folderRing = null }
         s.outlined = null
         s.solution = null
         s.pending = null
         s.swapId = -1
+        s.zoneReady = false
         val wasBar = s.target is Target.Bar
         s.target = t
         bar.hovered = (t as? Target.Bar)?.which
@@ -242,7 +310,7 @@ class DragController(
                     settings.dockCount * 2, 2, itemsOn(ItemInfo.CONTAINER_DOCK, 0, s), t.rect, s.dirX, 0, 2,
                 )
                 val occupant = host.layout?.items?.firstOrNull { it.inDock && it.rect.overlaps(t.rect) && it.id != s.item?.id }
-                if (sol == null && occupant != null && s.item != null && !s.item.inDock) {
+                if (sol == null && occupant != null && s.item != null && !s.item.inDock && !s.item.inFolder) {
                     // Full dock, item from the workspace: after a 200 ms dwell they swap places (DESIGN 6).
                     s.outlined = dock
                     dock.outlineInvalid = false
@@ -254,6 +322,11 @@ class DragController(
                     show(s, dock, t.rect, sol)
                 }
             }
+            is Target.Zone -> {
+                s.outlined = if (t.inDock) dock else workspace.pages.getOrNull(t.page)
+                dragLayer.postDelayed(dwellTask, Motion.FOLDER_RING_DWELL_MS)
+            }
+            Target.OutsideFolder -> dragLayer.postDelayed(folderExitTask, Motion.FOLDER_EXIT_DWELL_MS)
             else -> Unit
         }
     }
@@ -272,9 +345,19 @@ class DragController(
         }
     }
 
-    /** Dwell elapsed: preview the pending solution (DESIGN 4 "Reorder preview"). */
+    /** Dwell elapsed: preview the pending solution, or show the folder ring (DESIGN 4). */
     private fun onDwell() {
         val s = session ?: return
+        val t = s.target
+        if (t is Target.Zone) {
+            val cell = s.outlined ?: return
+            val b = RectF()
+            host.iconBoundsIn(cell, t.rect, t.inDock, b)
+            cell.showFolderRing(b)
+            s.zoneReady = true
+            Haptics.tick(dragLayer)
+            return
+        }
         val sol = s.pending ?: return
         s.solution = sol
         val cell = s.outlined ?: return
@@ -304,7 +387,7 @@ class DragController(
     private fun updateEdge(s: Session, x: Float, t: Target) {
         val zone = dragLayer.dp(Motion.EDGE_ZONE_DP)
         val edge = when {
-            t !is Target.Page -> 0
+            t !is Target.Page && t !is Target.Zone -> 0
             x < zone -> -1
             x > dragLayer.width - zone -> 1
             else -> 0
@@ -334,24 +417,53 @@ class DragController(
 
     // ---- drop --------------------------------------------------------------------------------------------------
 
+    private fun incoming(s: Session): LauncherModel.Incoming? = when {
+        s.item != null -> LauncherModel.Incoming.Existing(s.item.id)
+        s.newItem is NewItem.App -> LauncherModel.Incoming.App(s.newItem.entry.key, s.newItem.entry.label)
+        s.newItem is NewItem.Shortcut -> LauncherModel.Incoming.Shortcut(s.newItem.info)
+        else -> null
+    }
+
     private fun drop() {
         val s = session ?: return
-        dragLayer.removeCallbacks(dwellTask)
-        dragLayer.removeCallbacks(edgeTask)
+        removeCallbacks()
         dragLayer.edgeGlow = 0
         val t = s.target
-        Log.d(TAG, "drop moved=${s.moved} target=$t solution=${s.solution ?: s.pending}")
+        Log.d(TAG, "drop moved=${s.moved} target=$t solution=${s.solution ?: s.pending} zone=${s.zoneReady}")
         when {
-            !s.moved -> returnToOrigin(s)   // phase 04: the long-press popup stays open here instead
+            !s.moved -> returnToOrigin(s)   // the long-press menu stays open
             t is Target.Bar && t.which == DropTargetBar.Target.REMOVE && s.item != null -> {
                 revertPreview(s)
                 s.view.animate().scaleX(0f).scaleY(0f).alpha(0f).setDuration(150).withEndAction { finish(s) }.start()
                 host.removeItem(s.item)
             }
-            t is Target.Bar && t.which == DropTargetBar.Target.UNINSTALL -> {
+            t is Target.Bar && t.which == DropTargetBar.Target.UNINSTALL && s.packageName != null -> {
                 revertPreview(s)
                 host.uninstall(s.packageName)
                 returnToOrigin(s)
+            }
+            t is Target.Zone && s.zoneReady -> {
+                val inc = incoming(s) ?: return returnToOrigin(s)
+                host.commitFolderDrop(t.targetId, inc)
+                val cell = s.outlined
+                if (cell != null) flyInto(s, cell, t.rect, t.inDock, shrink = true) else finish(s)
+                Haptics.confirm(dragLayer)
+            }
+            t is Target.Zone -> {
+                // Released before the ring: an ordinary drop at that cell.
+                val cell = s.outlined ?: return returnToOrigin(s)
+                val container = if (t.inDock) ItemInfo.CONTAINER_DOCK else ItemInfo.CONTAINER_WORKSPACE
+                val items = itemsOn(container, t.page, s)
+                val sol = if (t.inDock) GridSolver.solve(host.settings.dockCount * 2, 2, items, t.rect, s.dirX, 0, 2)
+                else GridSolver.solve(cell.cols * 2, cell.rows * 2, items, t.rect, s.dirX, s.dirY, host.settings.step)
+                if (sol == null) returnToOrigin(s)
+                else commit(s, if (t.inDock) Target.Dock(t.rect) else Target.Page(t.page, t.rect), sol)
+            }
+            t is Target.Rank -> {
+                val inc = incoming(s) ?: return returnToOrigin(s)
+                host.commitFolderReorder(inc, t.rank)
+                s.view.animate().alpha(0f).scaleX(1f).scaleY(1f).setDuration(Motion.DROP_MS).withEndAction { finish(s) }.start()
+                Haptics.confirm(dragLayer)
             }
             t is Target.Page || t is Target.Dock -> {
                 val sol = s.solution ?: s.pending
@@ -392,6 +504,7 @@ class DragController(
         }
         s.previewed.clear()
         val item = s.item
+        val y = if (inDock) 0 else rect.y
         if (s.swapId >= 0 && item != null) {
             // Dock swap: the occupant takes the dragged item's place on the workspace.
             host.findView(s.swapId)?.let { v ->
@@ -400,42 +513,54 @@ class DragController(
             }
             moves += ItemMove(s.swapId, item.container, item.page, item.x, item.y)
         }
-        if (item != null) {
-            moves += ItemMove(item.id, container, page, rect.x, if (inDock) 0 else rect.y)
-            s.source?.let { src ->
-                (src.parent as? ViewGroup)?.removeView(src)
-                cell.addView(src, CellLayout.LayoutParams(rect.x, if (inDock) 0 else rect.y, rect.w, if (inDock) 2 else rect.h))
+        when {
+            item != null -> {
+                moves += ItemMove(item.id, container, page, rect.x, y)
+                s.source?.let { src ->
+                    if (src is IconView && !item.inFolder) {
+                        (src.parent as? ViewGroup)?.removeView(src)
+                        cell.addView(src, CellLayout.LayoutParams(rect.x, y, rect.w, if (inDock) 2 else rect.h))
+                    }
+                }
+                host.commitMoves(moves)
             }
-            host.commitMoves(moves)
-        } else if (s.entry != null) {
-            host.commitAdd(s.entry, container, page, rect.x, if (inDock) 0 else rect.y, moves)
+            s.newItem is NewItem.App -> host.commitAdd(s.newItem.entry, container, page, rect.x, y, moves)
+            s.newItem is NewItem.Shortcut -> host.commitAddShortcut(s.newItem.info, container, page, rect.x, y, moves)
         }
+        flyInto(s, cell, rect, inDock, shrink = false)
+        Haptics.confirm(dragLayer)
+    }
 
-        // Fly to the landing spot and settle to full size (DESIGN 4 "Drop").
+    /** Fly to the landing spot and settle to full size (DESIGN 4 "Drop"), or shrink into a folder icon (200 ms). */
+    private fun flyInto(s: Session, cell: CellLayout, rect: CellRect, inDock: Boolean, shrink: Boolean) {
         val dest = RectF()
         host.iconBoundsIn(cell, rect, inDock, dest)
         dragLayer.mapFromDescendant(cell, dest)
-        val scale = dest.width() / s.view.size
+        val scale = dest.width() / s.view.size * if (shrink) 0.4f else 1f
         val reduced = Compat.reducedMotion(dragLayer.context)
         s.view.animate()
             .translationX(dest.left + (dest.width() - s.view.size) / 2f)
             .translationY(dest.top + (dest.height() - s.view.size) / 2f)
-            .scaleX(scale).scaleY(scale)
-            .setDuration(if (reduced) 0 else Motion.DROP_MS).setInterpolator(Motion.EASE_OUT)
+            .scaleX(scale).scaleY(scale).alpha(if (shrink) 0f else 1f)
+            .setDuration(if (reduced) 0 else if (shrink) 200 else Motion.DROP_MS).setInterpolator(Motion.EASE_OUT)
             .withEndAction { finish(s) }
             .start()
-        Haptics.confirm(dragLayer)
     }
 
     private fun returnToOrigin(s: Session) {
         val src = s.source
-        if (src == null) {
+        if (src == null || !src.isAttachedToWindow || (src.parent as? View)?.isShown != true) {
             s.view.animate().alpha(0f).setDuration(150).withEndAction { finish(s) }.start()
             return
         }
-        val r = Rect()
-        src.iconBounds(r)
-        val dest = RectF(r)
+        val dest = RectF()
+        if (src is IconView) {
+            val r = Rect()
+            src.iconBounds(r)
+            dest.set(r)
+        } else {
+            dest.set(0f, 0f, src.width.toFloat(), src.height.toFloat())
+        }
         dragLayer.mapFromDescendant(src, dest)
         val reduced = Compat.reducedMotion(dragLayer.context)
         s.view.animate()
@@ -452,19 +577,20 @@ class DragController(
         session = null
         s.source?.visibility = View.VISIBLE
         dragLayer.removeView(s.view)
-        s.outlined?.landingOutline = null
+        s.outlined?.let { it.landingOutline = null; it.folderRing = null }
         dock.landingOutline = null
-        workspace.pages.forEach { it.landingOutline = null }
+        dock.folderRing = null
+        workspace.pages.forEach { it.landingOutline = null; it.folderRing = null }
         dragLayer.edgeGlow = 0
         bar.hide()
         host.onDragEnded()
     }
 
-    private companion object {
-        const val TAG = "OFDrag"
-    }
-
     private fun animateScale(v: View, scale: Float, ms: Long) {
         v.animate().scaleX(scale).scaleY(scale).setDuration(ms).setInterpolator(Motion.EASE_OUT).start()
+    }
+
+    private companion object {
+        const val TAG = "OFDrag"
     }
 }

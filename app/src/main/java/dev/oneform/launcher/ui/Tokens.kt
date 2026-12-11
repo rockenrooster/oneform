@@ -113,6 +113,16 @@ object Motion {
     const val EDIT_OUT_MS = 200L
     const val GRID_CHANGE_MS = 220L
 
+    // Folders and popup (DESIGN 4)
+    const val FOLDER_OPEN_MS = 240L
+    const val FOLDER_CLOSE_MS = 180L
+    const val FOLDER_RING_DWELL_MS = 200L
+    const val FOLDER_RING_MS = 150L
+    const val FOLDER_ZONE = 0.35f
+    const val FOLDER_EXIT_DWELL_MS = 300L
+    const val POPUP_IN_MS = 140L
+    const val POPUP_OUT_MS = 100L
+
     // Snackbar (DESIGN 3, 4)
     const val SNACKBAR_MS = 5000L
     const val SNACKBAR_IN_MS = 180L

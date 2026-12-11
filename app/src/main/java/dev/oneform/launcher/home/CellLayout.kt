@@ -44,6 +44,28 @@ class CellLayout(context: Context, cols: Int, rows: Int) : ViewGroup(context) {
         }
     var dangerColor = 0xFFB3261E.toInt()
 
+    /** Folder ring (DESIGN 4): a plate that scales in behind the target icon, bounds in this view's coordinates. */
+    var folderRing: RectF? = null
+        set(value) {
+            field = value
+            if (value == null) ringAnim?.cancel()
+            invalidate()
+        }
+    var ringColor = Palette.withAlpha(Color.WHITE, 0.35f)
+    private var ringProgress = 0f
+    private var ringAnim: android.animation.ValueAnimator? = null
+
+    fun showFolderRing(iconBounds: RectF) {
+        folderRing = RectF(iconBounds)
+        ringAnim?.cancel()
+        ringAnim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = dev.oneform.launcher.ui.Motion.FOLDER_RING_MS
+            interpolator = dev.oneform.launcher.ui.Motion.EASE_OUT
+            addUpdateListener { ringProgress = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
+
     /** Edit mode visuals, 0 to 1 (faded in and out with the transition). */
     var editProgress = 0f
         set(value) {
@@ -126,6 +148,14 @@ class CellLayout(context: Context, cols: Int, rows: Int) : ViewGroup(context) {
     override fun dispatchDraw(canvas: Canvas) {
         if (editProgress > 0f) drawEditGrid(canvas)
         landingOutline?.let { drawLanding(canvas, it) }
+        folderRing?.let { r ->
+            val grow = 1.0f + 0.25f * ringProgress
+            val half = r.width() * grow / 2f
+            rect.set(r.centerX() - half, r.centerY() - half, r.centerX() + half, r.centerY() + half)
+            fillPaint.color = Palette.withAlpha(ringColor, (ringColor ushr 24) / 255f * ringProgress)
+            val rr = half * 2f * Dimens.ICON_CORNER_FRACTION
+            canvas.drawRoundRect(rect, rr, rr, fillPaint)
+        }
         super.dispatchDraw(canvas)
     }
 

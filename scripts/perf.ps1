@@ -10,7 +10,7 @@ param(
     [switch]$Baseline,
     [ValidateSet('', 'cold', 'hot')][string]$Start = '',
     [switch]$Mem,
-    [ValidateSet('', 'pages', 'drawer', 'drag')][string]$Frames = '',
+    [ValidateSet('', 'pages', 'drawer', 'drag', 'folder', 'popup')][string]$Frames = '',
     [switch]$All,
     [string]$Package = '',
     [int]$Runs = 10,
@@ -94,7 +94,25 @@ function Measure-Frames([string]$scenario) {
         Invoke-Sh "input motionevent DOWN 125 303; sleep 0.8; $moves input motionevent MOVE 1070 900; sleep 1.9; input motionevent MOVE 700 900; sleep 0.3; input motionevent UP 700 900" | Out-Null
         Start-Sleep -Milliseconds 800
     }
-    for ($i = 0; $i -lt 6 -and $scenario -ne 'drag'; ++$i) {
+    if ($scenario -eq 'folder') {
+        # Needs a folder titled "Many" (device.ps1 -Cmd make_folder).
+        $rcv = "$OF_APP_ID/dev.oneform.launcher.DebugReceiver"
+        for ($i = 0; $i -lt 6; ++$i) {
+            Invoke-Sh "am broadcast -n $rcv -a of.CMD --es cmd open_folder --es title Many" | Out-Null
+            Start-Sleep -Milliseconds 700
+            Invoke-Sh 'input keyevent KEYCODE_BACK' | Out-Null
+            Start-Sleep -Milliseconds 600
+        }
+    }
+    if ($scenario -eq 'popup') {
+        for ($i = 0; $i -lt 6; ++$i) {
+            Invoke-Sh 'input motionevent DOWN 540 2069; sleep 0.9; input motionevent UP 540 2069' | Out-Null
+            Start-Sleep -Milliseconds 600
+            Invoke-Sh 'input keyevent KEYCODE_BACK' | Out-Null
+            Start-Sleep -Milliseconds 500
+        }
+    }
+    for ($i = 0; $i -lt 6 -and $scenario -in @('pages', 'drawer'); ++$i) {
         if ($scenario -eq 'pages') {
             Invoke-Sh 'input swipe 900 1200 150 1200 200' | Out-Null; Start-Sleep -Milliseconds 700
             Invoke-Sh 'input swipe 150 1200 900 1200 200' | Out-Null; Start-Sleep -Milliseconds 700
@@ -122,6 +140,7 @@ if ($Baseline -or $All -or $Mem) { $result.memory = Measure-Mem }
 if ($Baseline -or $All -or $Frames -eq 'pages') { $result.framesPages = Measure-Frames 'pages' }
 if ($Baseline -or $All -or $Frames -eq 'drawer') { $result.framesDrawer = Measure-Frames 'drawer' }
 if ($Frames -eq 'drag') { $result.framesDrag = Measure-Frames 'drag' }
+if ($Frames -in @('folder', 'popup')) { $result["frames$Frames"] = Measure-Frames $Frames }
 Invoke-Sh 'input keyevent KEYCODE_HOME' | Out-Null
 
 New-Item -ItemType Directory -Force $OF_CAPTURES | Out-Null

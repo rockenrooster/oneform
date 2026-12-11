@@ -24,9 +24,12 @@ class AppsRepository(context: Context, private val handler: Handler) {
     }
 
     /** [onChanged] runs on the model thread with the package that changed (null: several or unknown). */
-    fun listen(onChanged: (String?) -> Unit) {
+    fun listen(onChanged: (String?) -> Unit, onShortcuts: (String, UserHandle) -> Unit = { _, _ -> }) {
         if (callback != null) return
         val cb = object : LauncherApps.Callback() {
+            override fun onShortcutsChanged(
+                packageName: String, shortcuts: MutableList<android.content.pm.ShortcutInfo>, user: UserHandle,
+            ) = onShortcuts(packageName, user)
             override fun onPackageRemoved(packageName: String, user: UserHandle) = onChanged(packageName)
             override fun onPackageAdded(packageName: String, user: UserHandle) = onChanged(packageName)
             override fun onPackageChanged(packageName: String, user: UserHandle) = onChanged(packageName)
