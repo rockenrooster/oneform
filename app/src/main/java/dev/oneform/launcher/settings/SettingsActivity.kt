@@ -151,6 +151,10 @@ private fun SettingsScreen(graph: AppGraph, resumeTick: Int) {
     val holder = rememberSaveableStateHolder()
     val messages = remember { Messages() }
     val lastBackup by produceState<Long?>(null, tick) { value = withContext(Dispatchers.IO) { lastBackupTime(context, graph) } }
+    // The updater asks at most once a minute while Settings is open, and only after the saved preference is known.
+    LaunchedEffect(tick, s.checkUpdates, graph.model.settingsLoaded) {
+        if (graph.model.settingsLoaded && s.checkUpdates) graph.updater.check()
+    }
 
     PredictiveBackHandler(enabled = page != null) { progress ->
         try {
@@ -177,7 +181,7 @@ private fun SettingsScreen(graph: AppGraph, resumeTick: Int) {
     ) { current ->
         holder.SaveableStateProvider(current ?: "root") {
             if (current == null) {
-                Root(s, isHome, lastBackup?.let { whenText(context, it) }, filter, { filter = it }, onOpen = { p, row -> page = p.name; highlight = row }) {
+                Root(graph, s, isHome, lastBackup?.let { whenText(context, it) }, filter, { filter = it }, onOpen = { p, row -> page = p.name; highlight = row }) {
                     roleLauncher.launch(homeRoleIntent(context))
                 }
             } else {
@@ -243,6 +247,7 @@ fun summary(p: Page, s: Settings, isHome: Boolean, lastBackup: String? = null): 
 
 @Composable
 private fun Root(
+    graph: AppGraph,
     s: Settings,
     isHome: Boolean,
     lastBackup: String?,
@@ -259,6 +264,7 @@ private fun Root(
         FilterField(filter, onFilter)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) {
             if (filter.isBlank()) {
+                UpdateCard(graph)
                 if (!isHome) {
                     StateCard("OneForm isn't your home app", "Set it as the home app to use it, also after a restart.", "Set as home app", onSetHome)
                 }
@@ -538,8 +544,14 @@ private fun SystemPage(
         )
     }
 
+    UpdatesSection(graph, s, set, hl)
+
     SectionHeader("About")
-    val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?" }
+    val version = remember {
+        val name = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+        val build = dev.oneform.launcher.BuildConfig.BUILD_NUMBER
+        if (build > 0) "$name, build $build (${dev.oneform.launcher.BuildConfig.COMMIT})" else name
+    }
     ActionRow("Version", version, highlight = hl == "Version")
     ActionRow("Licences", "Open-source components", highlight = hl == "Licences") { licences = true }
     if (licences) {

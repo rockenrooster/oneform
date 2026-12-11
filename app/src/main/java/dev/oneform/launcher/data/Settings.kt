@@ -45,6 +45,8 @@ data class Settings(
     val themedIcons: Boolean = false,
     val lockHidden: Boolean = false,
     val includeHidden: Boolean = false,
+    /** The in-app updater asks GitHub for a newer release (docs/RELEASE_PIPELINE.md). */
+    val checkUpdates: Boolean = true,
 ) {
     /** Snapping step in units: half cells with subgrid positioning, whole cells without. */
     val step: Int get() = if (subgrid) 1 else 2
@@ -63,7 +65,7 @@ data class Settings(
         "drawerKeyboard" to drawerKeyboard, "searchShortcuts" to searchShortcuts, "searchHandoff" to searchHandoff,
         "haptics" to haptics, "reduceMotion" to reduceMotion,
         "iconShape" to iconShape, "iconPack" to iconPack, "themedIcons" to themedIcons,
-        "lockHidden" to lockHidden, "includeHidden" to includeHidden,
+        "lockHidden" to lockHidden, "includeHidden" to includeHidden, "checkUpdates" to checkUpdates,
     )
 
     companion object {
@@ -129,6 +131,7 @@ class Prefs(context: Context) {
             themedIcons = sp.getBoolean("themedIcons", d.themedIcons),
             lockHidden = sp.getBoolean("lockHidden", d.lockHidden),
             includeHidden = sp.getBoolean("includeHidden", d.includeHidden),
+            checkUpdates = sp.getBoolean("checkUpdates", d.checkUpdates),
         )
     }
 
@@ -148,6 +151,7 @@ class Prefs(context: Context) {
             .putBoolean("haptics", s.haptics).putBoolean("reduceMotion", s.reduceMotion)
             .putString("iconShape", s.iconShape).putString("iconPack", s.iconPack).putBoolean("themedIcons", s.themedIcons)
             .putBoolean("lockHidden", s.lockHidden).putBoolean("includeHidden", s.includeHidden)
+            .putBoolean("checkUpdates", s.checkUpdates)
             .apply()
     }
 
@@ -187,6 +191,7 @@ class Prefs(context: Context) {
             "themedIcons" -> s.copy(themedIcons = value.toBoolean())
             "lockHidden" -> s.copy(lockHidden = value.toBoolean())
             "includeHidden" -> s.copy(includeHidden = value.toBoolean())
+            "checkUpdates" -> s.copy(checkUpdates = value.toBoolean())
             else -> null
         }
 

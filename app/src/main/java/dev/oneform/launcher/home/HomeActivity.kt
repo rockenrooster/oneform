@@ -54,6 +54,8 @@ import dev.oneform.launcher.model.ItemInfo
 import dev.oneform.launcher.model.LauncherModel
 import dev.oneform.launcher.ui.Compat
 import dev.oneform.launcher.ui.Palette
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.ref.WeakReference
@@ -468,6 +470,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                     // Deferred from the start path: the drawer's search field and the wallpaper offsets.
                     dragLayer.post {
                         views?.drawer?.finishBuild()
+                        startUpdateWatch()
                         wallpaperPages = -1
                         views?.let { updateWallpaperOffset(it.workspace.scrollX.toFloat() / it.workspace.width.coerceAtLeast(1)) }
                     }
@@ -482,6 +485,35 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             showHomeHint(v)
         }
         notifyHomeListeners()
+    }
+
+    private var updateScope: kotlinx.coroutines.CoroutineScope? = null
+
+    /**
+     * The in-app updater (docs/RELEASE_PIPELINE.md), after the first frame: a check at most every six hours while the
+     * home screen is used, and one snackbar per new build that opens Settings, where the update card is.
+     */
+    private fun startUpdateWatch() {
+        if (updateScope != null || !graph.updater.enabled) return
+        val scope = kotlinx.coroutines.MainScope()
+        updateScope = scope
+        scope.launch {
+            graph.updater.state.collect { s ->
+                if (s is dev.oneform.launcher.update.UpdateState.Available && s.release.build != graph.announcedUpdate) {
+                    graph.announcedUpdate = s.release.build
+                    views?.snackbar?.show(getString(R.string.update_available), getString(R.string.update_action)) {
+                        startActivity(Intent(this@HomeActivity, dev.oneform.launcher.settings.SettingsActivity::class.java))
+                    }
+                }
+            }
+        }
+        checkForUpdate()
+    }
+
+    private fun checkForUpdate() {
+        val v = views ?: return
+        if (updateScope == null || !v.bound || !graph.model.settingsLoaded || !v.settings.checkUpdates) return
+        graph.updater.check(minIntervalMs = UPDATE_CHECK_MS)
     }
 
     /** Settings previews draw the real home content (phase 07). */
@@ -1382,6 +1414,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         super.onStart()
         started = true
         views?.let { if (it.bound) startWidgetListening(it) }
+        checkForUpdate()
     }
 
     override fun onStop() {
@@ -1443,6 +1476,8 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     override fun onDestroy() {
         Log.d(TAG, "onDestroy ${hashCode()}")
         runCatching { unregisterReceiver(dateReceiver) }
+        updateScope?.cancel()
+        updateScope = null
         teardown()
         if (graph.home?.get() === this) graph.home = null
         super.onDestroy()
@@ -1592,5 +1627,6 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     private companion object {
         const val TAG = "OFHome"
         const val FIRST_BIND_TIMEOUT_MS = 600L
+        const val UPDATE_CHECK_MS = 6 * 60 * 60 * 1000L
     }
 }

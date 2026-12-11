@@ -21,6 +21,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- "Lock hidden apps" (PLAN 09 T4): BiometricPrompt with the device credential. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- The in-app updater only (docs/RELEASE_PIPELINE.md): one request to GitHub's releases API, then the APK. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:name=".OneFormApp"
@@ -159,6 +162,11 @@
                 <action android:name="android.content.pm.action.CONFIRM_PIN_APPWIDGET" />
             </intent-filter>
         </activity>
+
+        <!-- The installer's answers for an update (confirmation screen, failure). -->
+        <receiver
+            android:name=".update.UpdateReceiver"
+            android:exported="false" />
 
         <!-- Boot milestones for the diagnostics log (PLAN 5.3 M5). -->
         <receiver

@@ -7,6 +7,8 @@
     <string name="drop_uninstall">Uninstall</string>
     <string name="removed_item">Removed %1$s</string>
     <string name="undo">Undo</string>
+    <string name="update_available">A OneForm update is available.</string>
+    <string name="update_action">Update</string>
     <string name="edit_home_page">Home page</string>
     <string name="edit_make_home_page">Make home page</string>
     <string name="edit_delete_page">Delete page</string>

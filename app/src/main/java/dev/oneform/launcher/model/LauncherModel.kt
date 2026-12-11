@@ -85,6 +85,10 @@ class LauncherModel(
     @Volatile var currentSettings = Settings()
         private set
 
+    /** True once [currentSettings] holds the saved preferences (not the defaults). */
+    @Volatile var settingsLoaded = false
+        private set
+
     // ---- lifecycle ---------------------------------------------------------------------------------------------
 
     /** Main thread. Binds [cb]: loads on the first call, rebinds from memory afterwards. */
@@ -116,6 +120,7 @@ class LauncherModel(
         prefs = Prefs(context)
         settings = prefs.load()
         currentSettings = settings
+        settingsLoaded = true
         Trace.endSection()
         val db = LauncherDb(context)
         itemDao = ItemDao(db)

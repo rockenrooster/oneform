@@ -63,6 +63,8 @@ object SettingsIndex {
         Entry("haptics", "Haptics", Page.SYSTEM),
         Entry("reduceMotion", "Reduce motion", Page.SYSTEM),
         Entry(null, "Diagnostics", Page.SYSTEM),
+        Entry("checkUpdates", "Check for updates", Page.SYSTEM),
+        Entry(null, "Check now", Page.SYSTEM),
         Entry(null, "Version", Page.SYSTEM),
         Entry(null, "Licences", Page.SYSTEM),
     )

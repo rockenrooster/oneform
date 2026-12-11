@@ -61,6 +61,23 @@ class AppGraph(val app: Context) {
     }
     val backupStore by lazy { dev.oneform.launcher.backup.BackupStore(app) }
 
+    /**
+     * The in-app updater (GitHub releases; docs/RELEASE_PIPELINE.md). Credential-encrypted cache: used only after the
+     * unlock. Builds without a build number (local, debug, staging) never ask.
+     */
+    val updater by lazy {
+        unlockGate.assertUnlocked("Updater")
+        dev.oneform.launcher.update.Updater(
+            BuildConfig.BUILD_NUMBER, dev.oneform.launcher.update.Updater.REPO, java.io.File(app.cacheDir, "updates"),
+            dev.oneform.launcher.update.UrlHttp, { dev.oneform.launcher.update.Installer.verify(app, it) },
+            System::currentTimeMillis,
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO),
+        )
+    }
+
+    /** The update build the home screen already announced (one snackbar per build and process). */
+    @Volatile var announcedUpdate = 0
+
     /** The live home activity, for the debug receiver. */
     @Volatile var home: WeakReference<HomeActivity>? = null
 }

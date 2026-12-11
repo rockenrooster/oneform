@@ -552,3 +552,22 @@ Acceptance (emulator):
    PIN 1234 and the lock on, Hidden apps asks for the credential and then lists the hidden apps; Unhide works.
 7. Staging A/B in one session: phase 08 381 / 364 ms, phase 09 with the pack 359 / 378 ms median cold start (no
    regression); icon memory 1.5 MB of the 16 MB LRU.
+
+## 2026-12-11: Release pipeline and in-app updater (owner request, before phase 10)
+
+The owner asked for a built-in updater and a pushed release to start testing on the phone. This answers PLAN
+question 5 and reverses the v1 "no `INTERNET` permission" decision; PLAN section 2 and question 5 and 8, DESIGN 8 and
+the mockup's onboarding copy ("No account, no ads, no tracking") were changed with it.
+
+- Ported from Trueform (same owner and toolchain): `.github/workflows/release.yml` (unit tests, signed release,
+  GitHub release `build-<commit count>` with `oneform.apk`, its SHA-256 and the R8 mapping), `scripts/release-key.ps1`
+  (one RSA 4096 key in the git-ignored `keys\`, password under Windows DPAPI, secrets through `gh` stdin) and
+  `update/Updater.kt` (GitHub latest release -> download -> SHA-256, package, signer and version checks ->
+  `PackageInstaller` with Android's confirmation).
+- OneForm specifics: checks after the home screen's first frame and then at most every six hours, on every Settings
+  open (at most once a minute) and by "Check now"; a card at the top of Settings and one home snackbar per new build;
+  Settings > System > Updates with the switch "Check for updates" (new preference `checkUpdates`, on) and the
+  build in About. Debug and staging builds (build number 0) never ask.
+- Repository `rockenrooster/oneform` (public, Apache-2.0 `LICENSE`, `README.md`), `versionName` 0.9.0;
+  docs/RELEASE_PIPELINE.md describes all of it.
+- Tests: `UpdaterTest` (3, ported, plus the six-hour interval and the last-result flag); JVM 74.

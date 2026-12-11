@@ -40,7 +40,7 @@ Later owner decisions (2026-12-10, through the coordinator):
 | Backup | `.oneform` = ZIP of versioned JSON (`manifest`, `layout`, `settings`, `overrides`) plus `icons/`. Migrations are pure functions `vN -> vN+1` | Human-readable, diffable, testable with golden files, zero dependencies (`org.json`, `java.util.zip`). |
 | SDK levels | `minSdk 29`, `targetSdk 36`, `compileSdk 37.2` | 29: `RoleManager` and `LauncherApps` session APIs unconditional, sibling value. 36: sibling value; 37 adds nothing a launcher needs and removes the large-screen opt-out. 37.2: Compose 1.13 needs 37.1+ (Trueform PROGRESS). |
 | ABIs | No native code of our own, so no `abiFilters`: one APK runs natively on x86_64 and arm64. The only `.so` is Compose UI's `libandroidx.graphics.path.so` (about 10 KB per ABI, all four ABIs, loaded only by Settings) | Satisfies the "no ARM translation" rule for free. |
-| Network | **No `INTERNET` permission** | Trust signal for a home app; no updater, analytics or web suggestions in v1. |
+| Network | **`INTERNET` for the in-app updater only** (owner decision 2026-12-11; was "no `INTERNET`") | One request to this repository's GitHub releases, switchable off; no analytics or web suggestions. docs/RELEASE_PIPELINE.md |
 | Direct boot | `HomeActivity` and `OneFormApp` are `directBootAware`; before first unlock they show the wallpaper only and touch no credential-encrypted storage | The built-in mitigation for the OnePlus problem (section 5) and correct on every FBE device. |
 | Private APIs | Public SDK only, plus one reflective call (`StatusBarManager.expandNotificationsPanel`) behind a try/catch | A launcher that needs hidden APIs or root (Lawnchair + QuickSwitch) is not a reliable daily driver. |
 | License | Apache-2.0 proposed; **owner decides** (section 11). Until then no `LICENSE` file | Launcher3, the only code consulted, is Apache-2.0. No GPL code is copied. |
@@ -53,7 +53,7 @@ When two priorities pull apart: (1) reliability as the default home app, (2) res
 Deliberately left out as bloat (do not build): feeds, news, weather or "smart" pages; themes store; icon editor;
 app-drawer tabs and drawer folders; paged (horizontal) drawer; scroll effects (cube, carousel); per-page grids;
 multiple docks; unread-count scraping beyond the notification listener; cloud accounts; analytics; ads; in-app
-purchases; an in-app updater; a QuickStep/recents replacement (impossible without platform signature).
+purchases; a QuickStep/recents replacement (impossible without platform signature).
 
 ## 4. Research findings
 
@@ -425,7 +425,7 @@ profile; release signing.
 
 **Later or optional (owner asks first):** import from Nova or Lawnchair backups; contacts and settings in search;
 calculator in search; double-tap-to-lock (needs an accessibility service); backup to a user-chosen folder on a
-schedule; tablet and foldable layouts beyond "does not break"; F-Droid or Play listing; in-app updater.
+schedule; tablet and foldable layouts beyond "does not break"; F-Droid or Play listing.
 
 ## 10. Risks
 
@@ -450,10 +450,10 @@ schedule; tablet and foldable layouts beyond "does not break"; F-Droid or Play l
    API 30 image for the old-version pass in phase 12.
 3. **12R verification** (section 5.5): when can it be run, and with which control launcher?
 4. **Nova migration**: is there an existing Nova (or other) backup to migrate? If so its import moves into v1.0.
-5. **Distribution**: GitHub releases only (assumed), with no in-app updater and no network permission?
+5. **Distribution**: answered 2026-12-11: GitHub releases with an in-app updater (docs/RELEASE_PIPELINE.md).
 6. **Auto-placement default**: on for user-initiated installs (assumed), or off?
 7. **Double-tap to lock** needs an accessibility service: wanted in v1.0 or left out (assumed left out)?
-8. **Release key**: phase 12 generates it once into `keys\`; the owner must back it up before the first release.
+8. **Release key**: generated once into `keys\` on 2026-12-11 for the first test release (`scripts\release-key.ps1`); the owner must back it up.
 
 ## 12. Research assigned to the implementer
 

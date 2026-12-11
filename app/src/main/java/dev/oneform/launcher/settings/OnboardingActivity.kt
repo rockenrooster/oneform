@@ -165,7 +165,7 @@ private fun Welcome(onPrimary: () -> Unit, onLater: () -> Unit) {
             Spacer(Modifier.height(4.dp))
             Text("A fast, quiet home screen.", style = MaterialTheme.typography.titleMedium, color = Colors.onSurfaceVariant)
             Spacer(Modifier.height(16.dp))
-            for (fact in listOf("No account, no ads, no network access", "Your layout, backed up as a file you can read", "Everything can be undone")) {
+            for (fact in listOf("No account, no ads, no tracking","Your layout, backed up as a file you can read", "Everything can be undone")) {
                 Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Glyph(dev.oneform.launcher.ui.GlyphDrawable.Glyph.CHECK, Colors.primary, 20.dp)
                     Spacer(Modifier.size(12.dp))

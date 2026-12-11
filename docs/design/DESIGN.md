@@ -294,7 +294,7 @@ Search:
 - Results replace the grid in the same frame as the keystroke: **Apps** as a grid (at most two rows), the best match
   first on a tonal `accent-container` tile with an "Enter" hint; **Shortcuts** as rows (icon, shortcut name, app
   name), at most four; then two fixed rows: "Search the web for ..." and "Search Play Store for ...", which hand the
-  text to other apps (OneForm has no network access).
+  text to other apps (OneForm's only network use is the update check).
 - Matched characters are `on-surface` and medium weight; the rest of the label is `on-surface-variant`.
 - Keyboard: action key "Go" launches the best match. Scrolling the results hides the keyboard. Back: hides the
   keyboard, then clears the text, then closes the drawer. Clearing the text returns to the grid and keeps the keyboard.
