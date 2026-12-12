@@ -218,7 +218,12 @@ class WidgetResizeFrame(context: Context, private val dragLayer: DragLayer, priv
                 active = Edge.values().firstOrNull { e -> handle(e).let { (x, y) -> abs(ev.x - x) <= target && abs(ev.y - y) <= target } }
                 downX = ev.x
                 downY = ev.y
-                if (active == null) close() else invalidate()
+                if (active == null) {
+                    // The touch that closes the frame ends there: the same swipe must not open the drawer or the shade
+                    // (owner report).
+                    dragLayer.streamClaimed = true
+                    close()
+                } else invalidate()
             }
             MotionEvent.ACTION_MOVE -> active?.let { resizeTo(w, it, ev.x, ev.y) }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {

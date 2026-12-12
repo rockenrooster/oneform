@@ -918,3 +918,15 @@ asks again for any icon its panel still lacks (`IconView.hasIcon`).
 Reproduced on the emulator by importing the Nova fixture with the folder's apps hidden from the drawer, clearing the
 icon cache (`trim`) and then opening the folder: labels without artwork on rc4; all three icons with the fix. 0 CPU
 ticks in 20 s with the folder open afterwards. JVM tests pass.
+
+## 2026-12-12: 1.0.0-rc6, the drawer opened over a widget resize and a folder (owner report)
+
+The drawer (and the shade) swipe is decided by the drag layer before an overlay sees the touch, and only edit mode,
+a claimed stream and scrolling widgets blocked it. It is now also blocked while the resize frame, a folder, the
+widget picker, a menu or the drag-free move targets are open. A touch outside the resize frame closes it on
+touch-down, before the swipe is decided, so the frame now also claims that stream (`DragLayer.streamClaimed`, as
+the layout lock's long-press does).
+
+Checked on the emulator: resize frame open, swipe up: home stays, no drawer; swipe down: no shade; a tap outside
+closes the frame and the next swipe opens the drawer; folder open, a swipe on the panel or outside it: no drawer
+(outside closes the folder). JVM tests pass.

@@ -360,7 +360,11 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         graph.badges.listeners += badgeListener
         drawer.adapter.badgeOf = { e -> badgeTotal(v, e.packageName, e.key.user) }
         state.drawerBlocked = {
-            v.edit.active || dragLayer.streamClaimed || widgetScrollsAt(v, dragLayer.router.downX, dragLayer.router.downY, vertical = true)
+            // Nothing opens over something already open on home (owner report: the drawer came up while resizing a
+            // widget and inside a folder): the resize frame, a folder, the widget picker, a menu, the move targets.
+            v.edit.active || dragLayer.streamClaimed || v.resize.isOpen || v.folder.isOpen || v.picker.isOpen ||
+                v.popup.isShowing || v.access.active ||
+                widgetScrollsAt(v, dragLayer.router.downX, dragLayer.router.downY, vertical = true)
         }
         workspace.horizontalBlocked = { widgetScrollsAt(v, dragLayer.router.downX, dragLayer.router.downY, vertical = false) }
         state.onTapOutside = { if (v.edit.active) v.edit.exit() }
