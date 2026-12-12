@@ -859,6 +859,11 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         }
         v.workspace.pages.forEach(::refresh)
         refresh(v.dock)
+        // The folder panel too, open or kept for the next open (owner report: blank icons inside folders).
+        for (icon in v.folder.childIcons()) {
+            val key = icon.key ?: continue
+            graph.iconLoader.peek(key)?.let { icon.setIcon(it) }
+        }
         v.drawer.adapter.refreshIcons()
     }
 
@@ -1465,6 +1470,11 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
             is FolderItem -> {
                 v.popup.dismiss(animate = false)
                 v.folder.open(item, icon)
+        // A panel kept from an earlier open isn't rebound: ask again for any icon it still lacks.
+        for (child in v.folder.childIcons()) {
+            val a = child.item as? AppItem ?: continue
+            if (!child.hasIcon && a.restore == 0) requestIcon(a.key)
+        }
                 updateOverlayBack()
             }
             else -> Unit

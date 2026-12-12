@@ -23,7 +23,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = if (buildNumber > 0) buildNumber else 1
-        versionName = "1.0.0-rc4"
+        versionName = "1.0.0-rc5"
         buildConfigField("int", "BUILD_NUMBER", "$buildNumber")
         buildConfigField("String", "COMMIT", "\"$buildCommit\"")
         manifestPlaceholders["directBootAware"] = directBootAware

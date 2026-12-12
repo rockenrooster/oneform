@@ -903,3 +903,18 @@ Measured (emulator, staging; CPU in 10 ms ticks of the whole process): home at r
 open 0 in 30 s; another app in front 0 in 60 s; screen off 0 in 60 s; package change refresh 20 to 70 ms; app launch
 70 ms (mostly RenderThread, which this emulator renders in software); return home 20 to 30 ms; PSS 33 MB, Java heap
 3 MB; page swipes p95 18 to 19 ms, 6.3 to 6.6% slow frames; drawer p95 19 ms. 100 JVM tests pass.
+
+## 2026-12-12: 1.0.0-rc5, blank icons inside folders (owner report)
+
+After rc2's fix the owner still saw icons without artwork inside folders. Cause: a folder's panel is built on its
+first opening; if the icon cache had dropped some of its icons by then (16 MB LRU, many apps), the panel asked for them
+(rc2), but the refresh that applies arrived icons covered only home's pages and the dock, not the panel; and a panel
+whose folder didn't change is kept for later openings without rebinding, so its blank icons stayed blank until
+OneForm restarted.
+
+Fix: `iconsUpdated` also refreshes the folder panel's icons (open, or kept for the next opening), and opening a folder
+asks again for any icon its panel still lacks (`IconView.hasIcon`).
+
+Reproduced on the emulator by importing the Nova fixture with the folder's apps hidden from the drawer, clearing the
+icon cache (`trim`) and then opening the folder: labels without artwork on rc4; all three icons with the fix. 0 CPU
+ticks in 20 s with the folder open afterwards. JVM tests pass.

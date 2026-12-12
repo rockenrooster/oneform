@@ -191,6 +191,9 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         invalidate()
     }
 
+    /** Whether the artwork is there (a folder panel asks again for icons that never arrived). */
+    val hasIcon: Boolean get() = icon != null
+
     fun setIcon(bitmap: Bitmap?) {
         icon = bitmap
         invalidate()
