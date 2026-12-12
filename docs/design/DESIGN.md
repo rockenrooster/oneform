@@ -52,7 +52,7 @@ cards), `r-lg` 20 (popup, widget placeholder, page outline), `r-xl` 28 (folder p
 | Page indicator | 6 dots, 6 gap; current page is a 16 x 6 pill. Not interactive |
 | Badge | dot 12 on the icon's top-right edge; count pill min 18 high, `label-small` bold |
 | Folder icon | plate the size and shape of an icon, surface at 72%; 2 x 2 mini icons of 20, gap 4 |
-| Widget | inset 8 inside its unit rectangle on every side (16 gutter between neighbours) |
+| Widget | inset 8 inside its unit rectangle on every side (16 gutter between neighbours); 0 to (area - 32) per edge with fine-tune (section 7) |
 | Drawer | search field 48 high, 16 side margin, top = status inset + 8; 5 columns; row height 92; right rail 20 |
 | Popup menu | width 248; shortcut rows 48; action bar 64; 8 from screen edges; 8 from the icon |
 | Folder panel | width min(360, screen - 32); 4 columns (3 to 5 from Settings), cells 80 x 92; title row 56; up to 4 rows, then pages |
@@ -287,6 +287,18 @@ widget's radius) with four round handles (20 visible, 48 target) at the edge mid
 ("3 x 2", "3.5 x 2" with subgrid). Handles snap to cells or half cells, stop at the provider's minimum and maximum and
 at neighbours (the blocking neighbour's outline flashes). Other items do not move during a resize. Tap outside or
 Back to finish.
+
+Fine-tune (owner request after rc2; the owner chose per-widget fine-tuning over free sizing or finer grid steps, and no
+global margin setting): a panel under the frame (above it when there is no room), `surface-container-high`, radius
+`R_LG`, at most 400 wide. Header "Fine-tune" with a text button "Reset" (disabled at the default). A row of chips
+"All", "Left", "Top", "Right", "Bottom" picks what moves; tapping a frame handle without dragging picks that edge too
+(its handle fills with `accent`). A row "-", the value ("+5 dp", "0 dp", "-3 dp", "Mixed" when All covers different
+edges), "+", and the widget's visible size ("305 x 95 dp"). Each tap is 1 dp; holding repeats after 400 ms every
+50 ms, with a haptic tick per step. "+" makes the widget bigger on that side, up to filling its cell area (the default
+margin is 8 each side, so +8 is the most); "-" smaller, down to 32 of content each way. The widget keeps its grid
+area, so neighbours, grid changes, imports and drag-free editing are unaffected; the frame follows the widget's real
+edges, and the widget's app is told its exact visible size. Saved half a second after the last step and when the
+frame closes; kept in backups.
 
 ## 8. Drawer and search (F06, F07)
 

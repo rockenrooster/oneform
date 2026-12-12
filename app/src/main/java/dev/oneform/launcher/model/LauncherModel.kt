@@ -441,7 +441,8 @@ class LauncherModel(
             val cn = row.component?.let { ComponentName.unflattenFromString(it) }
             val user = serials.user(row.user)
             if (cn == null || user == null) null
-            else WidgetItem(row.id, row.container, row.page, row.x, row.y, row.w, row.h, row.widgetId, cn, user, row.restore)
+            else WidgetItem(row.id, row.container, row.page, row.x, row.y, row.w, row.h, row.widgetId, cn, user, row.restore,
+                dev.oneform.launcher.core.grid.WidgetInsets.parse(row.options))
         }
         else -> null
     }
@@ -1083,6 +1084,17 @@ class LauncherModel(
     }
 
     /** A widget's new size and position after a resize (other items never move). */
+    /** A widget's fine-tuned margins (resize frame, "Fine-tune"); stored in the row's options. */
+    fun setWidgetInsets(id: Long, insets: dev.oneform.launcher.core.grid.WidgetInsets) = handler.post {
+        val i = items.indexOfFirst { it.id == id }
+        val w = items.getOrNull(i) as? WidgetItem ?: return@post
+        if (w.insets == insets) return@post
+        val row = itemDao.loadAll().firstOrNull { it.id == id } ?: return@post
+        itemDao.update(row.copy(options = dev.oneform.launcher.core.grid.WidgetInsets.write(row.options, insets)))
+        items[i] = w.copy(insets = insets)
+        post { it.bindLayout(visibleLayout(), complete = true) }
+    }
+
     fun resizeItem(id: Long, r: dev.oneform.launcher.core.grid.CellRect) = handler.post {
         val i = items.indexOfFirst { it.id == id }
         if (i < 0) return@post

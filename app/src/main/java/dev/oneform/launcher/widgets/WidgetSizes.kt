@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.util.SizeF
 import dev.oneform.launcher.core.grid.WidgetSpans
 import dev.oneform.launcher.home.HomeMetrics
+import kotlin.math.roundToInt
 
 /** Reads `AppWidgetProviderInfo` for [WidgetSpans] and tells providers their size (PLAN 6.7, R5). */
 object WidgetSizes {
@@ -42,13 +43,34 @@ object WidgetSizes {
         )
     }
 
+    /**
+     * The widget's fine-tuned margins ([WidgetInsets], clamped to its area), then its size for the provider. Every
+     * placement, resize, grid change and fine-tune step goes through here.
+     */
+    fun apply(view: AppWidgetHostView, insets: dev.oneform.launcher.core.grid.WidgetInsets, wUnits: Int, hUnits: Int, m: HomeMetrics) {
+        val d = m.density
+        val i = insets.clamp((wUnits * m.cellWidth / d / 2f).toInt(), (hUnits * m.cellHeight / d / 2f).toInt())
+        val px = { dp: Int -> (dp * d).roundToInt() }
+        if (view.paddingLeft != px(i.left) || view.paddingTop != px(i.top) || view.paddingRight != px(i.right) || view.paddingBottom != px(i.bottom)) {
+            view.setPadding(px(i.left), px(i.top), px(i.right), px(i.bottom))
+        }
+        update(view, wUnits, hUnits, m)
+    }
+
     /** After placement, resize or grid change: the widget's size in dp (the same for both orientations). */
     fun update(view: AppWidgetHostView, wUnits: Int, hUnits: Int, m: HomeMetrics) {
         val d = m.density
-        // The platform subtracts the host view's padding itself (both forms), so this is the whole cell area (phase 05
-        // finding: passing the padded size gave the provider 16 dp too little each way).
-        val w = (wUnits * m.cellWidth / d / 2f).coerceAtLeast(1f)
-        val h = (hUnits * m.cellHeight / d / 2f).coerceAtLeast(1f)
+        // The platform subtracts its own default widget padding before telling the provider (phase 05 finding: passing
+        // the padded size gave it 16 dp too little each way). So the size passed is the visible content plus that
+        // default: with OneForm's default 8 dp margins it is the whole cell area, with fine-tuned margins it follows them.
+        val def = runCatching {
+            @Suppress("DEPRECATION")
+            AppWidgetHostView.getDefaultPaddingForWidget(view.context, view.appWidgetInfo?.provider, null)
+        }.getOrNull()
+        val defW = def?.let { it.left + it.right } ?: (view.paddingLeft + view.paddingRight)
+        val defH = def?.let { it.top + it.bottom } ?: (view.paddingTop + view.paddingBottom)
+        val w = (wUnits * m.cellWidth / d / 2f - (view.paddingLeft + view.paddingRight - defW) / d).coerceAtLeast(1f)
+        val h = (hUnits * m.cellHeight / d / 2f - (view.paddingTop + view.paddingBottom - defH) / d).coerceAtLeast(1f)
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 view.updateAppWidgetSize(Bundle(), listOf(SizeF(w, h)))

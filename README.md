@@ -2,7 +2,7 @@
 
 A fast, quiet Android home screen. Open source (Apache-2.0), no account, no ads, no tracking.
 
-**Status: release candidate (1.0.0-rc2).** Everything below works and has been measured on the emulator; 1.0 follows the
+**Status: release candidate (1.0.0-rc3).** Everything below works and has been measured on the emulator; 1.0 follows the
 first weeks of daily use on a real phone (see `docs/PROGRESS.md`). Every build is published as a GitHub release and installed copies update
 themselves.
 
@@ -22,7 +22,7 @@ Android 10 or later.
   margins, optional half-cell (subgrid) positioning. Tablets and unfolded foldables start at 6 x 5 and rotate.
 - Drag and drop with live reordering, edit mode, pages, a dock with an optional background and search pill.
 - Folders (grid or stack preview, 3 to 5 columns, with or without a plate), app shortcuts from the long-press menu
-  (and pinned shortcuts), widgets with resizing and repositioning.
+  (and pinned shortcuts), widgets with resizing (by cell or half cell, then 1 dp fine-tuning of each edge) and repositioning.
 - App drawer with instant fuzzy search (apps, shortcuts, Android's settings pages, a calculator, and contacts if you
   allow it), a frequent-apps row, sorting, adjustable background, hidden apps (optionally behind your screen lock).
 - Icon packs (ADW, Nova and other formats, including calendar icons), icon shapes, themed icons, per-app labels and

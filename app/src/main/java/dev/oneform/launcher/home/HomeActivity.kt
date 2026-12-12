@@ -26,6 +26,7 @@ import dev.oneform.launcher.model.FolderItem
 import dev.oneform.launcher.model.ShortcutItem
 import dev.oneform.launcher.popup.PopupMenu
 import dev.oneform.launcher.ui.GlyphDrawable
+import dev.oneform.launcher.core.grid.WidgetInsets
 import dev.oneform.launcher.core.grid.WidgetSpans
 import dev.oneform.launcher.model.WidgetItem
 import dev.oneform.launcher.widgets.WidgetFlow
@@ -315,14 +316,21 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
                 val m = v.home.metrics ?: return null
                 return WidgetSizes.spans(info, m).let { if (v.settings.subgrid) it else it.copy(minW = (it.minW + 1) / 2 * 2, minH = (it.minH + 1) / 2 * 2) }
             }
-            override fun preview(item: WidgetItem, r: CellRect) {
+            override fun preview(item: WidgetItem, r: CellRect, insets: WidgetInsets) {
                 val view = DragHost(v).findView(item.id) ?: return
                 (view.layoutParams as? CellLayout.LayoutParams)?.let { it.x = r.x; it.y = r.y; it.w = r.w; it.h = r.h }
                 view.requestLayout()
                 val m = v.home.metrics
-                if (view is WidgetHostView && m != null) WidgetSizes.update(view, r.w, r.h, m)
+                if (view is WidgetHostView && m != null) WidgetSizes.apply(view, insets, r.w, r.h, m)
             }
             override fun commit(item: WidgetItem, r: CellRect) { graph.model.resizeItem(item.id, r) }
+            override fun commitInsets(item: WidgetItem, insets: WidgetInsets) { graph.model.setWidgetInsets(item.id, insets) }
+            override fun areaDp(item: WidgetItem, r: CellRect): Pair<Int, Int>? {
+                val m = v.home.metrics ?: return null
+                return (r.w * m.cellWidth / m.density / 2f).toInt() to (r.h * m.cellHeight / m.density / 2f).toInt()
+            }
+            override val insetsTop: Int get() = dragLayer.insets.top
+            override val insetsBottom: Int get() = dragLayer.insets.bottom
             override fun onClosed() = updateOverlayBack()
         }).apply { applyPalette(palette) }
         dragLayer.addView(v.resize, FrameLayout.LayoutParams(match))
@@ -1269,7 +1277,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         if (info != null) {
             if (existing is WidgetHostView && existing.appWidgetId == item.appWidgetId) {
                 existing.item = item
-                v.home.metrics?.let { WidgetSizes.update(existing, item.w, item.h, it) }
+                v.home.metrics?.let { WidgetSizes.apply(existing, item.insets, item.w, item.h, it) }
                 return existing
             }
             return createWidgetView(v, item, info)
@@ -1297,7 +1305,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         setWidgetActions(v, view) { view.item as? WidgetItem }
         view.interceptTaps = v.edit.active
         view.setOnClickListener { (view.item as? WidgetItem)?.let { if (v.edit.active) openResize(v, it) } }
-        v.home.metrics?.let { WidgetSizes.update(view, item.w, item.h, it) }
+        v.home.metrics?.let { WidgetSizes.apply(view, item.insets, item.w, item.h, it) }
         return view
     }
 

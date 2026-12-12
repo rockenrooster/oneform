@@ -39,6 +39,17 @@
     <string name="a11y_moved_to">%1$s moved to %2$s</string>
     <string name="a11y_choose_place">Choose where to move %1$s: %2$d places</string>
     <string name="a11y_add_to_folder">Add to folder %1$s</string>
+    <string name="fine_tune">Fine-tune</string>
+    <string name="fine_tune_reset">Reset</string>
+    <string name="fine_tune_all">All</string>
+    <string name="fine_tune_left">Left</string>
+    <string name="fine_tune_top">Top</string>
+    <string name="fine_tune_right">Right</string>
+    <string name="fine_tune_bottom">Bottom</string>
+    <string name="fine_tune_smaller">Smaller by 1 dp</string>
+    <string name="fine_tune_larger">Larger by 1 dp</string>
+    <string name="fine_tune_mixed">Mixed</string>
+    <string name="fine_tune_size">%1$d × %2$d dp</string>
     <string name="a11y_menu">Shortcuts and options</string>
     <string name="a11y_widget">Widget</string>
     <string name="a11y_wider">Wider</string>

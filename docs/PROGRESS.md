@@ -850,3 +850,21 @@ Reproduced on the emulator by hiding the imported apps from the drawer (new debu
 process before importing: Maps and YouTube without artwork, the folder plate empty. After the fix the same steps
 show every icon, also after a memory trim followed by a grid change; 0 CPU ticks in 20 s at rest afterwards. Updating
 also repairs a phone already showing blank icons (the restart loads them).
+
+## 2026-12-11: 1.0.0-rc3, fine-tuning widgets in 1 dp steps (owner request)
+
+Asked: resizing goes by cells only; the owner wants finer, "+1 / -1" control. Options put to the owner: fine-tuning
+inside the cell area (chosen), free sizing anywhere (would break the grid model), quarter-cell steps (not pixel-level,
+changes the unit grid); no global widget-margin setting (owner's choice).
+
+Built: `core/grid/WidgetInsets` (per-edge margins in dp, clamped to the area with 32 dp of content kept, proportional
+when opposite edges don't fit; stored as `inset=l,t,r,b` in the item's existing `options` column, so neither the
+database nor the backup format changed; tested in `WidgetInsetsTest`); `WidgetItem.insets`; `setWidgetInsets` in the
+model; `WidgetSizes.apply` sets the margins and tells the provider the visible size (the platform subtracts its own
+default padding, so the size passed is the content plus that default: unchanged for the default 8 dp margins);
+`WidgetFineTunePanel` in the resize frame (DESIGN 7: edge chips, a tapped handle picks its edge, -/+ with hold to
+repeat, the exact size, Reset); the frame draws the widget's real edges.
+
+Checked on the emulator: Left +5 dp in five taps (visible width 300 -> 305 dp); holding "-" repeats (+5 to -16 in
+1.5 s); saved (`inset=24,8,8,8` in an export), kept after a process kill; Reset back to the default with Reset
+disabled; All stops at +8 dp, the widget filling its 316 x 111 dp area. JVM tests pass.

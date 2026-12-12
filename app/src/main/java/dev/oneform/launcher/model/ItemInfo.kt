@@ -104,6 +104,8 @@ data class WidgetItem(
     val provider: android.content.ComponentName,
     val user: android.os.UserHandle,
     val restore: Int = 0,
+    /** Fine-tuned margins inside the cell area (stored in the row's options). */
+    val insets: dev.oneform.launcher.core.grid.WidgetInsets = dev.oneform.launcher.core.grid.WidgetInsets.DEFAULT,
 ) : ItemInfo() {
     override fun moved(container: Int, page: Int, x: Int, y: Int, w: Int, h: Int) =
         copy(container = container, page = page, x = x, y = y, w = w, h = h)
