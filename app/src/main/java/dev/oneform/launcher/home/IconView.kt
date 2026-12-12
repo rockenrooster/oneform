@@ -288,6 +288,19 @@ class IconView(context: Context, private val onWallpaper: Boolean) : View(contex
         iconRect.set(left, top, left + iconSize, top + iconSize)
     }
 
+    /**
+     * An app is opening over home: the press ends at once instead of animating back under the app's window, where
+     * nobody sees it (efficiency review: 5 to 10 fewer frames per launch). Home is at rest when it shows again.
+     */
+    fun settlePress() {
+        pressAnim?.cancel()
+        pressAnim = null
+        if (pressProgress != 0f) {
+            pressProgress = 0f
+            invalidate()
+        }
+    }
+
     override fun drawableStateChanged() {
         super.drawableStateChanged()
         val pressed = isPressed

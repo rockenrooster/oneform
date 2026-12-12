@@ -868,3 +868,38 @@ repeat, the exact size, Reset); the frame draws the widget's real edges.
 Checked on the emulator: Left +5 dp in five taps (visible width 300 -> 305 dp); holding "-" repeats (+5 to -16 in
 1.5 s); saved (`inset=24,8,8,8` in an export), kept after a process kill; Reset back to the default with Reset
 disabled; All stops at +8 dp, the widget filling its 316 x 111 dp area. JVM tests pass.
+
+## 2026-12-11: 1.0.0-rc4, efficiency review (owner request: "very light and very GPU CPU battery efficient")
+
+Two passes of code review (no helper agents) and measurements on the staging build.
+
+Reviewed and found fine: no alarms, jobs, wake locks, sensors, location, minute ticks or endless animations; the
+one network use (update check) is at most every 6 hours from home; widgets stop listening while home is hidden;
+the closed drawer is invisible (no drawing); home's window is transparent over the wallpaper (overdraw: icons once,
+the drawer sheet and Settings surface once; only label glyphs are painted twice, by DESIGN 2.6's two-pass shadow);
+shortcut callbacks return at once unless a shortcut of that app is on home; the accessibility service asks for no
+events, so apps drop theirs early; home's resume work is one system call.
+
+Fixed:
+- Badges: every notification post woke the main thread and re-bound the drawer, even when only its text changed
+  (chat updates, repainted notifications). The full badges are now replaced on the model thread and home hears only
+  about count changes. A notification updated every second for 30 s: 130 ms of OneForm CPU before, 20 ms after.
+- Update check: the 6-hour interval was kept in memory only, so every process restart (frequent on OxygenOS) checked
+  again on the next return home; the time is now stored (UpdaterTest `intervalSurvivesARestart`).
+- Install progress: every progress step of every app the Play Store installs or updates posted to home's main
+  thread; now only steps for icons on home still waiting for their app do. Install sessions without a package name
+  were looked up again (a call listing all sessions) on every progress step; they are remembered until the session
+  changes.
+- Package changes while home is hidden are batched over 3 s (150 ms while visible), so an update spree is a few
+  refreshes instead of one per app; a waiting refresh runs when home returns.
+- The drawer no longer rebuilds its list and search index while home is hidden (after every launch, for usage, and
+  on package changes); it marks itself stale and rebuilds once when home is back and the main thread is idle.
+- Launch: the icon's press animation no longer runs on under the opening app (5 to 8 frames per launch after
+  warm-up, 7 to 12 before).
+- Small: HomeContent draws only when the dock pill is on; the drag edge glow keeps its gradient instead of one per
+  frame; the widget picker drops its rows and preview images when it closes.
+
+Measured (emulator, staging; CPU in 10 ms ticks of the whole process): home at rest 10 ms in 60 s, 0 frames; drawer
+open 0 in 30 s; another app in front 0 in 60 s; screen off 0 in 60 s; package change refresh 20 to 70 ms; app launch
+70 ms (mostly RenderThread, which this emulator renders in software); return home 20 to 30 ms; PSS 33 MB, Java heap
+3 MB; page swipes p95 18 to 19 ms, 6.3 to 6.6% slow frames; drawer p95 19 ms. 100 JVM tests pass.

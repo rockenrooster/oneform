@@ -133,6 +133,8 @@ class WidgetPicker(
         sheet.animate().translationY(dragLayer.height.toFloat()).setDuration(Motion.EDIT_OUT_MS).setInterpolator(Motion.EASE_IN)
             .withEndAction {
                 visibility = View.GONE
+                // The rows hold every preview image loaded: let them go now, not at the next open (efficiency review).
+                list.removeAllViews()
                 host.onClosed()
             }.start()
         scrim.animate().alpha(0f).setDuration(Motion.EDIT_OUT_MS).start()

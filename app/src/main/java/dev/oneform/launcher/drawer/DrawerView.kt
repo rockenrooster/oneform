@@ -393,7 +393,19 @@ class DrawerView(
         if (query.isNotEmpty()) render()
     }
 
+    /** While held, search's ranker is rebuilt once with the list (see [hold]), not on every launch's usage update. */
+    private var rankerStale = false
+
     private fun rebuildRanker() {
+        if (held) {
+            rankerStale = true
+            return
+        }
+        buildRanker()
+    }
+
+    private fun buildRanker() {
+        rankerStale = false
         val now = System.currentTimeMillis()
         val list = if (settings.includeHidden) apps + hiddenApps else apps
         searchable = list
@@ -404,7 +416,29 @@ class DrawerView(
 
     // ---- rows --------------------------------------------------------------------------------------------------
 
+    /**
+     * Efficiency review: while home is hidden (an app was just launched, the Play Store updates apps) the list is not
+     * rebuilt for every usage or package change; it is marked stale and rebuilt once, when home is back and the main
+     * thread is idle, so neither the launching app nor the return-home frame pays for it.
+     */
+    private var held = false
+    private var stale = false
+
+    fun hold(on: Boolean) {
+        held = on
+        if (!on && stale) android.os.Looper.myQueue().addIdleHandler {
+            if (!held && stale) render()
+            false
+        }
+    }
+
     private fun render() {
+        if (held && query.isEmpty()) {
+            stale = true
+            return
+        }
+        stale = false
+        if (rankerStale) buildRanker()
         val q = query
         clear.visibility = if (q.isEmpty()) View.GONE else View.VISIBLE
         val tabsShown = tabs.visibility == View.VISIBLE

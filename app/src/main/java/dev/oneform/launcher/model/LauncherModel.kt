@@ -194,6 +194,9 @@ class LauncherModel(
         }
         repo().listen({ scheduleRefresh() }, { pkg, user -> handler.post { refreshShortcuts(pkg, user) } }) { pkg, user, p ->
             if (p == null) installProgress.remove(pkg to user) else installProgress[pkg to user] = p
+            // Home draws progress only on icons still waiting for their app: store updates of everything else (the
+            // Play Store updating apps overnight) no longer wake the main thread (efficiency review).
+            if (items.none { it is AppItem && it.restore != 0 && it.key.packageName == pkg && it.key.user == user }) return@listen
             val snapshot = HashMap(installProgress)
             post { it.bindInstallProgress(snapshot) }
         }
@@ -636,10 +639,22 @@ class LauncherModel(
         updatePageCount()
     }
 
+    /** Home is on screen (HomeActivity onStart/onStop): package changes then show at once. */
+    @Volatile var homeVisible = true
+
     private fun scheduleRefresh() {
-        // Coalesce bursts of package events (an update sends several).
+        // Coalesce bursts of package events (an update sends several). While home is hidden, a longer window batches
+        // a Play Store update spree into a few refreshes instead of one per app (efficiency review).
         handler.removeCallbacks(refreshTask)
-        handler.postDelayed(refreshTask, REFRESH_COALESCE_MS)
+        handler.postDelayed(refreshTask, if (homeVisible) REFRESH_COALESCE_MS else REFRESH_COALESCE_HIDDEN_MS)
+    }
+
+    /** Home came back: a refresh still waiting for its longer window runs now. */
+    fun onHomeVisible() = handler.post {
+        if (handler.hasCallbacks(refreshTask)) {
+            handler.removeCallbacks(refreshTask)
+            refreshTask.run()
+        }
     }
 
     private fun refreshApps() {
@@ -1478,5 +1493,6 @@ class LauncherModel(
         const val DAY_MS = 24 * 60 * 60 * 1000L
         /** Package events arrive in bursts (an update sends several): one refresh after the last. Not motion. */
         const val REFRESH_COALESCE_MS = 150L
+        const val REFRESH_COALESCE_HIDDEN_MS = 3_000L
     }
 }

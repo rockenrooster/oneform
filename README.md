@@ -2,7 +2,7 @@
 
 A fast, quiet Android home screen. Open source (Apache-2.0), no account, no ads, no tracking.
 
-**Status: release candidate (1.0.0-rc3).** Everything below works and has been measured on the emulator; 1.0 follows the
+**Status: release candidate (1.0.0-rc4).** Everything below works and has been measured on the emulator; 1.0 follows the
 first weeks of daily use on a real phone (see `docs/PROGRESS.md`). Every build is published as a GitHub release and installed copies update
 themselves.
 

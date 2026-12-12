@@ -75,6 +75,12 @@ class AppGraph(val app: Context) {
             dev.oneform.launcher.update.UrlHttp, { dev.oneform.launcher.update.Installer.verify(app, it) },
             System::currentTimeMillis,
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO),
+            // In OneForm's preferences, which the model has loaded by the time home checks (no disk read on main).
+            object : dev.oneform.launcher.update.Updater.LastCheck {
+                private val sp get() = app.getSharedPreferences(dev.oneform.launcher.data.Prefs.FILE, android.content.Context.MODE_PRIVATE)
+                override fun get() = sp.getLong("lastUpdateCheck", 0L)
+                override fun set(time: Long) = sp.edit().putLong("lastUpdateCheck", time).apply()
+            },
         )
     }
 

@@ -96,7 +96,7 @@ class BadgeRepository(private val handler: Handler, private val settings: () -> 
     private val main = Handler(Looper.getMainLooper())
     private val table = BadgeTable<UserHandle>()
     private val intents = HashMap<String, Pair<PendingIntent?, Boolean>>()
-    /** Main thread: the current badges by (package, user). */
+    /** The current badges by (package, user): written on the model thread, read anywhere (an immutable snapshot). */
     @Volatile var badges: Map<BadgeTable.App<UserHandle>, Badge> = emptyMap()
         private set
     val listeners = java.util.concurrent.CopyOnWriteArraySet<(Map<BadgeTable.App<UserHandle>, Badge>) -> Unit>()
@@ -169,16 +169,26 @@ class BadgeRepository(private val handler: Handler, private val settings: () -> 
         intents[sbn.key] = n.contentIntent to (n.flags and Notification.FLAG_AUTO_CANCEL != 0)
     }
 
+    /** What home draws per app: the count (a dot when above 0). Model thread. */
+    private var shownCounts: Map<BadgeTable.App<UserHandle>, Int> = emptyMap()
+
+    /**
+     * Efficiency review: the full badges (the menu's newest title and text) are replaced here, on the model thread;
+     * home's listeners run only when a count changes. A chat whose notification text changes every second, or a
+     * download repainting its progress, no longer wakes the main thread or re-binds the drawer.
+     */
     private fun publish() {
         val out = HashMap<BadgeTable.App<UserHandle>, Badge>()
         for ((app, b) in table.badges()) {
             val (pi, auto) = intents[b.newest.key] ?: (null to false)
             out[app] = Badge(b.count, b.notifications, b.newest.title, b.newest.text, b.newest.key, pi, auto)
         }
+        badges = out
+        val counts = out.mapValues { it.value.count }
+        if (counts == shownCounts) return
+        shownCounts = counts
         val newest = out.values.maxOfOrNull { b -> table.entries().firstOrNull { it.key == b.key }?.postTime ?: 0L } ?: 0L
         main.post {
-            if (out == badges) return@post
-            badges = out
             listeners.forEach { it(out) }
             // Acceptance 1 (within 500 ms): the newest counted notification's post time to the badges on screen.
             if (newest > 0) Log.d("OFBadges", "published ${out.size} apps, ${System.currentTimeMillis() - newest} ms after the newest post")

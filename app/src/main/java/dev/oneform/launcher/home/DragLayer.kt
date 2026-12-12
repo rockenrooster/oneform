@@ -162,6 +162,8 @@ class DragLayer(context: Context) : FrameLayout(context) {
 
     override fun shouldDelayChildPressedState() = false
 
+    private var glowKey = 0
+
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
         if (edgeGlow != 0) {
@@ -169,7 +171,12 @@ class DragLayer(context: Context) : FrameLayout(context) {
             val x0 = if (edgeGlow < 0) 0f else width - w
             val inner = if (edgeGlow < 0) w else width - w
             val outer = if (edgeGlow < 0) 0f else width.toFloat()
-            glowPaint.shader = LinearGradient(outer, 0f, inner, 0f, 0x55FFFFFF, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            // One gradient per side and width, not one per frame of the drag (efficiency review).
+            val key = edgeGlow * 100_000 + width
+            if (key != glowKey) {
+                glowKey = key
+                glowPaint.shader = LinearGradient(outer, 0f, inner, 0f, 0x55FFFFFF, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            }
             canvas.drawRect(x0, 0f, x0 + w, height.toFloat(), glowPaint)
         }
     }

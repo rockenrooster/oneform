@@ -70,6 +70,8 @@ class HomeContent(
         pill.visibility = if (m.showSearchPill) View.VISIBLE else View.GONE
         indicator.visibility = if (config.pageIndicator) View.VISIBLE else View.INVISIBLE
         indicator.setDarkText(darkText)
+        // Only a dock pill needs this container to draw; otherwise it stays a plain group (efficiency review).
+        setWillNotDraw(config.dockBackground != "pill")
         invalidate()   // the dock background
     }
 
@@ -90,10 +92,6 @@ class HomeContent(
         )
         v.labelBacking = labelBacking
         v.folderStyle(config.folderPreview == "stack", config.folderBackground != "none")
-    }
-
-    init {
-        setWillNotDraw(false)
     }
 
     private val dockPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)

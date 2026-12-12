@@ -54,6 +54,30 @@ class UpdaterTest {
         Updater(build, Updater.REPO, { dir }, http, verify, { now }, CoroutineScope(Dispatchers.Unconfined))
 
     @Test
+    fun intervalSurvivesARestart() {
+        var stored = 0L
+        val store = object : Updater.LastCheck {
+            override fun get() = stored
+            override fun set(time: Long) { stored = time }
+        }
+        val http = FakeHttp()
+        val hours6 = 6 * 3_600_000L
+        Updater(41, Updater.REPO, { dir }, http, { null }, { now }, CoroutineScope(Dispatchers.Unconfined), store).check(minIntervalMs = hours6)
+        assertEquals(1, http.gets)
+        // The process restarts an hour later: the stored time still counts.
+        now += 3_600_000L
+        Updater(41, Updater.REPO, { dir }, http, { null }, { now }, CoroutineScope(Dispatchers.Unconfined), store).check(minIntervalMs = hours6)
+        assertEquals("no new request after a restart within the interval", 1, http.gets)
+        now += hours6
+        Updater(41, Updater.REPO, { dir }, http, { null }, { now }, CoroutineScope(Dispatchers.Unconfined), store).check(minIntervalMs = hours6)
+        assertEquals(2, http.gets)
+        // A stored time in the future (the clock went back) doesn't block checking.
+        stored = now + 10 * hours6
+        Updater(41, Updater.REPO, { dir }, http, { null }, { now }, CoroutineScope(Dispatchers.Unconfined), store).check(minIntervalMs = hours6)
+        assertEquals(3, http.gets)
+    }
+
+    @Test
     fun parsing() {
         val r = Updater.parseRelease(latest)!!
         assertEquals(42, r.build)

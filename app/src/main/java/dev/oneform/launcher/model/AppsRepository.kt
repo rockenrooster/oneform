@@ -116,17 +116,27 @@ class AppsRepository(private val context: Context, private val handler: Handler)
         val executor = Executor { handler.post(it) }
         val sessions = object : PackageInstaller.SessionCallback() {
             private val byId = HashMap<Int, Pair<String, UserHandle>>()
-            private fun info(id: Int): Pair<String, UserHandle>? = byId[id] ?: runCatching {
-                launcherApps.allPackageInstallerSessions.firstOrNull { it.sessionId == id }
-            }.getOrNull()?.let { s -> s.appPackageName?.let { it to (s.user) } }?.also { byId[id] = it }
+            /** Sessions without a package name yet: not asked again on every progress step (efficiency review). */
+            private val unknown = HashSet<Int>()
+            private fun info(id: Int): Pair<String, UserHandle>? {
+                byId[id]?.let { return it }
+                if (id in unknown) return null
+                val found = runCatching { launcherApps.allPackageInstallerSessions.firstOrNull { it.sessionId == id } }.getOrNull()
+                    ?.let { s -> s.appPackageName?.let { it to (s.user) } }
+                if (found == null) unknown += id else byId[id] = found
+                return found
+            }
             override fun onCreated(sessionId: Int) { info(sessionId)?.let { onSession(it.first, it.second, 0f) } }
-            override fun onBadgingChanged(sessionId: Int) = Unit
-            override fun onActiveChanged(sessionId: Int, active: Boolean) = Unit
+            // The package name can arrive later: ask again then.
+            override fun onBadgingChanged(sessionId: Int) { unknown -= sessionId }
+            override fun onActiveChanged(sessionId: Int, active: Boolean) { unknown -= sessionId }
             override fun onProgressChanged(sessionId: Int, progress: Float) {
                 info(sessionId)?.let { onSession(it.first, it.second, progress) }
             }
             override fun onFinished(sessionId: Int, success: Boolean) {
+                unknown -= sessionId
                 (byId.remove(sessionId) ?: info(sessionId))?.let { onSession(it.first, it.second, null) }
+                unknown -= sessionId
             }
         }
         sessionCallback = sessions

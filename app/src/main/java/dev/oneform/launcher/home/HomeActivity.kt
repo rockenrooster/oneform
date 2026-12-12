@@ -1773,6 +1773,7 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
         try {
             getSystemService(LauncherApps::class.java)
                 .startMainActivity(key.component, key.user, sourceBounds, options.toBundle())
+            (view as? IconView)?.settlePress()
         } catch (e: Exception) {
             Toast.makeText(this, R.string.app_not_available, Toast.LENGTH_SHORT).show()
         }
@@ -1814,6 +1815,9 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     override fun onStart() {
         super.onStart()
         started = true
+        graph.model.homeVisible = true
+        graph.model.onHomeVisible()
+        views?.drawer?.hold(false)
         views?.let { if (it.bound) startWidgetListening(it) }
         checkForUpdate()
     }
@@ -1821,6 +1825,8 @@ class HomeActivity : Activity(), LauncherModel.Callbacks {
     override fun onStop() {
         super.onStop()
         started = false
+        graph.model.homeVisible = false
+        views?.drawer?.hold(true)
         if (views?.bound == true) graph.model.autoBackupIfDue()   // PLAN 08 T3: daily, when the layout changed
         if (widgetsListening) runCatching { graph.widgetHost.stopListening() }
         widgetsListening = false

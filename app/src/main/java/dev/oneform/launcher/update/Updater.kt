@@ -62,7 +62,14 @@ class Updater(
     private val verifyPackage: (File) -> String?,
     private val clock: () -> Long,
     private val scope: CoroutineScope,
+    /** Keeps the last check's time across process restarts (efficiency review: a restarted launcher re-checked). */
+    private val lastCheckStore: LastCheck? = null,
 ) {
+    interface LastCheck {
+        fun get(): Long
+        fun set(time: Long)
+    }
+
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state
     private var job: Job? = null
@@ -87,8 +94,10 @@ class Updater(
     fun check(force: Boolean = false, minIntervalMs: Long = 60_000) {
         if (currentBuild <= 0 || job?.isActive == true) return
         val now = clock()
+        if (lastCheck == Long.MIN_VALUE) lastCheckStore?.get()?.takeIf { it in 1..now }?.let { lastCheck = it }
         if (!force && lastCheck != Long.MIN_VALUE && now - lastCheck < minIntervalMs) return
         lastCheck = now
+        lastCheckStore?.set(now)
         job = scope.launch { checkNow() }
     }
 
