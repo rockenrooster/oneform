@@ -1,17 +1,38 @@
-# OneForm
+<h1 align="center">OneForm</h1>
 
-A fast, quiet Android home screen. Open source (Apache-2.0), no account, no ads, no tracking.
+<p align="center">
+  <b>A fast, quiet Android home screen.</b><br>
+  Open source, no account, no ads, no tracking. Bring your layout over from Nova, Lawnchair or Smart Launcher.
+</p>
+
+<p align="center">
+  <a href="https://github.com/rockenrooster/oneform/releases/latest/download/oneform.apk"><img src="https://img.shields.io/badge/Download-APK-4f6bd8?style=for-the-badge&logo=android&logoColor=white" alt="Download the APK" height="40"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/rockenrooster/oneform/releases/latest"><img src="https://img.shields.io/github/v/release/rockenrooster/oneform?label=latest%20build&color=4f6bd8" alt="Latest build"></a>
+  <img src="https://img.shields.io/badge/Android-10%2B-3ddc84" alt="Android 10 or later">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-8a6cd8" alt="Apache-2.0"></a>
+</p>
+
+<p align="center">
+  <img src="docs/images/home.jpg" width="24%" alt="The home screen: a 5-column grid of apps, a dock, and a search pill">
+  <img src="docs/images/drawer.jpg" width="24%" alt="The app drawer: a frequent-apps row, then every app A to Z with a letter scroller">
+  <img src="docs/images/search.jpg" width="24%" alt="Search: typing 'ma' finds Maps, Gmail, Camera and Messages, files, and a web search">
+  <img src="docs/images/settings.jpg" width="24%" alt="Settings: home screen, dock, app drawer, icons and labels, folders, search, gestures, badges, backup">
+</p>
 
 **Status: release candidate (1.0.0-rc6).** Everything below works and has been measured on the emulator; 1.0 follows the
-first weeks of daily use on a real phone (see `docs/PROGRESS.md`). Every build is published as a GitHub release and installed copies update
-themselves.
+first weeks of daily use on a real phone (see `docs/PROGRESS.md`). Every build is published as a GitHub release and
+installed copies update themselves.
 
 ## Install
 
 1. On the phone, download [`oneform.apk`](https://github.com/rockenrooster/oneform/releases/latest/download/oneform.apk)
    and open it. Android asks once to allow installs from your browser or file manager.
 2. Open OneForm and tap **Set as home app** (or Settings > Apps > Default apps > Home app).
-3. Updates: Settings > System > Updates. OneForm checks GitHub for a newer build and shows a card at the top of its
+3. Start with a fresh layout, or with a backup from your old launcher (see below).
+4. Updates: Settings > System > Updates. OneForm checks GitHub for a newer build and shows a card at the top of its
    Settings; Android asks you to confirm each install. Your layout and settings stay.
 
 Android 10 or later.
@@ -40,6 +61,12 @@ Android 10 or later.
 - Drag-free editing with TalkBack, switches and keyboards: move, add to folder, resize, remove, app info, uninstall.
 - A home-app watchdog for phones that hand the home screen back to their own launcher after a restart, with notes for
   OnePlus, OPPO and realme (OxygenOS and ColorOS). OneForm starts before you unlock, so it stays your home app.
+
+<p align="center">
+  <img src="docs/images/setup.jpg" width="30%" alt="First start: begin with a fresh layout, or with a backup found from Nova Launcher">
+  <img src="docs/images/folder.jpg" width="30%" alt="An open folder of Google apps above the home screen">
+  <img src="docs/images/widget-resize.jpg" width="30%" alt="Resizing a search widget: handles on each edge and a fine-tune panel in dp">
+</p>
 
 ## Permissions and why
 
